@@ -1,0 +1,383 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { roomHeaders } from "@/lib/game/client-auth";
+import { currentStepNumber, currentStepRemainingMs, deadlineMs } from "@/lib/game/scoring";
+import type { PlayState } from "@/lib/game/types";
+
+export function PlayerRound({ code, initial }: { code: string; initial: PlayState }) {
+  const router = useRouter();
+  const [state, setState] = useState(initial);
+  const [error, setError] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [now, setNow] = useState(() => Date.now());
+  const [clock, setClock] = useState(() => ({
+    server: new Date(initial.serverNow).getTime(),
+    client: Date.now(),
+  }));
+  const syncedFor = useRef<string | null>(null);
+  const questionIndexRef = useRef(initial.questionIndex);
+
+  const load = useCallback(async () => {
+    const response = await fetch(`/api/rooms/${code}/play`, { headers: roomHeaders(code) });
+    if (!response.ok) {
+      return;
+    }
+    const body = (await response.json()) as PlayState;
+    if (body.questionIndex !== questionIndexRef.current) {
+      questionIndexRef.current = body.questionIndex;
+      setDraft("");
+      setError(null);
+    }
+    setClock({ server: new Date(body.serverNow).getTime(), client: Date.now() });
+    setState(body);
+  }, [code]);
+
+  useEffect(() => {
+    if (state.phase === "lobby") {
+      router.replace(`/rum/${code}`);
+    }
+  }, [code, router, state.phase]);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 200);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    let remove = () => {};
+    void import("@/lib/supabase/browser").then(({ getBrowserSupabase }) => {
+      if (!active) {
+        return;
+      }
+      const channel = getBrowserSupabase()
+        .channel(`spel-${code}`)
+        .on(
+          "postgres_changes",
+          { event: "UPDATE", schema: "public", table: "rooms", filter: `code=eq.${code}` },
+          () => {
+            void load();
+          },
+        )
+        .subscribe();
+      remove = () => {
+        void getBrowserSupabase().removeChannel(channel);
+      };
+    });
+    return () => {
+      active = false;
+      remove();
+    };
+  }, [code, load]);
+
+  const remaining =
+    state.phase === "question" && state.questionStartedAt && state.stepSeconds
+      ? Math.max(
+          0,
+          deadlineMs(state.questionStartedAt, state.stepSeconds, state.stepCount || 1) -
+            (clock.server + (now - clock.client)),
+        )
+      : null;
+
+  useEffect(() => {
+    if (state.phase !== "question" || remaining === null || remaining > 0) {
+      return;
+    }
+    const key = `${state.questionIndex}:${state.questionStartedAt}`;
+    if (syncedFor.current === key) {
+      return;
+    }
+    syncedFor.current = key;
+    void fetch(`/api/rooms/${code}/sync`, { method: "POST" }).then(() => load());
+  }, [code, load, remaining, state.phase, state.questionIndex, state.questionStartedAt]);
+
+  async function choose(choice: number) {
+    if (sending || state.hasAnswered) {
+      return;
+    }
+    setSending(true);
+    setError(null);
+    try {
+      const headers = roomHeaders(code);
+      headers.set("content-type", "application/json");
+      const response = await fetch(`/api/rooms/${code}/answer`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ choice }),
+      });
+      const body = (await response.json()) as { accepted?: boolean; error?: string; reason?: string };
+      if (!response.ok) {
+        setError(body.error ?? "Kunde inte skicka svaret.");
+        return;
+      }
+      if (body.accepted === false && body.reason === "closed") {
+        setError("Tiden är ute.");
+      }
+      await load();
+    } catch {
+      setError("Kunde inte nå servern.");
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function sendText(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (sending || state.hasAnswered) {
+      return;
+    }
+    setSending(true);
+    setError(null);
+    try {
+      const headers = roomHeaders(code);
+      headers.set("content-type", "application/json");
+      const response = await fetch(`/api/rooms/${code}/answer`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ text: draft }),
+      });
+      const body = (await response.json()) as { accepted?: boolean; error?: string; reason?: string };
+      if (!response.ok) {
+        setError(body.error ?? "Kunde inte skicka svaret.");
+        return;
+      }
+      if (body.accepted === false && body.reason === "closed") {
+        setError("Tiden är ute.");
+      }
+      await load();
+    } catch {
+      setError("Kunde inte nå servern.");
+    } finally {
+      setSending(false);
+    }
+  }
+
+  if (!state.you) {
+    return (
+      <div className="flex flex-col gap-4">
+        <h1 className="text-3xl font-semibold tracking-tight">Välj namn först</h1>
+        <Link href={`/rum/${code}`} className="text-sm font-semibold underline">
+          Till rummet
+        </Link>
+      </div>
+    );
+  }
+
+  if (state.phase === "finished") {
+    return (
+      <div className="flex flex-col gap-6">
+        <h1 className="text-3xl font-semibold tracking-tight">Slutresultat</h1>
+        <ol className="flex flex-col gap-2">
+          {state.scores.map((row, index) => (
+            <li key={row.name} className="flex justify-between rounded-xl bg-card px-4 py-3 text-lg text-ink shadow-sm">
+              <span>
+                {index + 1}. {row.name}
+              </span>
+              <span className="tabular-nums">{row.score}</span>
+            </li>
+          ))}
+        </ol>
+      </div>
+    );
+  }
+
+  if (state.input?.kind === "wait") {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 py-16 text-center">
+        <h1 className="text-3xl font-semibold tracking-tight">Titta på TV:n</h1>
+        <p className="text-base text-foreground/80">Frågan går inte att svara på just nu.</p>
+      </div>
+    );
+  }
+
+  const locked = state.phase === "reveal" || state.hasAnswered || remaining === 0;
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div className="flex items-baseline justify-between">
+        <p className="text-sm font-semibold tracking-wide text-foreground/70">
+          Fråga {state.questionIndex + 1} av {state.questionCount}
+        </p>
+        {remaining !== null && !state.imageQuestion && !state.musicQuestion ? (
+          <p className="text-2xl font-semibold tabular-nums" suppressHydrationWarning>
+            {Math.ceil(remaining / 1000)}
+          </p>
+        ) : null}
+      </div>
+      {state.phase === "question" && remaining !== null && state.imageQuestion && state.questionStartedAt && state.stepSeconds ? (
+        <ImageTimer
+          startedAt={state.questionStartedAt}
+          stepSeconds={state.stepSeconds}
+          stepCount={state.stepCount}
+          imagePoints={state.imagePoints}
+          nowMs={clock.server + (now - clock.client)}
+        />
+      ) : null}
+      {state.phase === "question" && remaining !== null && state.musicQuestion && state.stepSeconds ? (
+        <MusicTimer
+          remainingMs={remaining}
+          durationSeconds={state.stepSeconds}
+          audioSeconds={state.musicDurationSeconds}
+          startedAt={state.questionStartedAt}
+          nowMs={clock.server + (now - clock.client)}
+          points={state.musicPoints}
+        />
+      ) : null}
+      {state.phase === "reveal" ? <AnswerResult correct={state.yourCorrect} points={state.yourPoints} answered={state.hasAnswered} /> : null}
+      {state.input?.kind === "choice" ? (
+        <div className="flex flex-col gap-3">
+          {state.input.options.map((option, index) => {
+            const selected = state.yourChoice === index;
+            return (
+              <button
+                key={`${index}-${option}`}
+                type="button"
+                disabled={locked || sending}
+                onClick={() => void choose(index)}
+                className={`min-h-16 rounded-2xl border px-4 text-left text-xl font-semibold ${
+                  selected ? "border-accent bg-accent text-accent-ink" : "border-line bg-card text-ink"
+                } disabled:opacity-60`}
+              >
+                {option}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+      {state.input?.kind === "text" ? (
+        <form onSubmit={(event) => void sendText(event)} className="flex flex-col gap-3">
+          <label className="flex flex-col gap-2 text-sm font-medium">
+            Ditt svar
+            <input
+              value={state.hasAnswered ? (state.yourText ?? "") : draft}
+              onChange={(event) => setDraft(event.target.value)}
+              maxLength={80}
+              disabled={locked || sending}
+              autoComplete="off"
+              className="h-14 rounded-2xl border border-line bg-card px-4 text-xl text-ink"
+            />
+          </label>
+          {state.hasAnswered || state.phase === "reveal" ? null : (
+            <button
+              type="submit"
+              disabled={sending || remaining === 0 || draft.trim().length === 0}
+              className="h-14 rounded-2xl bg-accent text-xl font-semibold text-accent-ink disabled:opacity-50"
+            >
+              {sending ? "Skickar…" : "Svara"}
+            </button>
+          )}
+        </form>
+      ) : null}
+      {state.phase === "question" && state.hasAnswered ? <p className="text-base">Svaret är låst.</p> : null}
+      {error ? <p className="text-sm text-danger">{error}</p> : null}
+    </div>
+  );
+}
+
+function AnswerResult({
+  correct,
+  points,
+  answered,
+}: {
+  correct: boolean | null;
+  points: number | null;
+  answered: boolean;
+}) {
+  const ok = Boolean(correct);
+  return (
+    <div
+      className={`rounded-3xl px-5 py-5 text-center shadow-lg ${
+        ok ? "bg-accent text-accent-ink" : "bg-card text-ink"
+      }`}
+    >
+      <p className="text-3xl font-semibold">{ok ? "Rätt!" : answered ? "Fel" : "Inget svar"}</p>
+      <p className="mt-1 text-lg font-semibold">{ok ? `${points ?? 0} poäng` : "0 poäng"}</p>
+    </div>
+  );
+}
+
+function MusicTimer({
+  remainingMs,
+  durationSeconds,
+  audioSeconds,
+  startedAt,
+  nowMs,
+  points,
+}: {
+  remainingMs: number;
+  durationSeconds: number;
+  audioSeconds: number;
+  startedAt: string | null;
+  nowMs: number;
+  points: number;
+}) {
+  const progress = remainingMs / (durationSeconds * 1000);
+  const elapsedSeconds = startedAt ? Math.max(0, (nowMs - new Date(startedAt).getTime()) / 1000) : 0;
+  const audioPlaying = elapsedSeconds < audioSeconds;
+  return (
+    <div className="flex flex-col gap-2" suppressHydrationWarning>
+      <div className="flex items-baseline justify-between gap-3">
+        <p className="text-sm font-semibold">{audioPlaying ? "Musiken spelas" : "Tid att svara"}</p>
+        <p className="text-lg font-semibold text-accent">{points} poäng</p>
+      </div>
+      <div className="h-4 overflow-hidden rounded-full bg-foreground/20">
+        <div
+          className="h-full rounded-full bg-accent transition-[width] duration-200"
+          style={{ width: `${Math.max(0, Math.min(100, progress * 100))}%` }}
+        />
+      </div>
+    </div>
+  );
+}
+
+function ImageTimer({
+  startedAt,
+  stepSeconds,
+  stepCount,
+  imagePoints,
+  nowMs,
+}: {
+  startedAt: string;
+  stepSeconds: number;
+  stepCount: number;
+  imagePoints: number[];
+  nowMs: number;
+}) {
+  const step = currentStepNumber(startedAt, stepSeconds, stepCount, nowMs);
+  const remaining = currentStepRemainingMs(startedAt, stepSeconds, stepCount, nowMs);
+  const progress = remaining / (stepSeconds * 1000);
+  const currentPoints = imagePoints[step - 1] ?? 0;
+
+  return (
+    <div className="flex flex-col gap-2" suppressHydrationWarning>
+      <div className="flex items-baseline justify-between gap-3">
+        <p className="text-sm font-semibold">
+          Bild {step} av {stepCount}
+        </p>
+        <p className="text-lg font-semibold text-accent">{currentPoints} poäng</p>
+      </div>
+      <div className="h-4 overflow-hidden rounded-full bg-foreground/20">
+        <div
+          className="h-full rounded-full bg-accent transition-[width] duration-200"
+          style={{ width: `${Math.max(0, Math.min(100, progress * 100))}%` }}
+        />
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {imagePoints.map((points, index) => (
+          <span
+            key={`${index}-${points}`}
+            className={`rounded-full px-3 py-1 text-sm font-semibold ${
+              index === step - 1 ? "bg-accent text-accent-ink" : "bg-card text-ink"
+            }`}
+          >
+            Bild {index + 1}: {points} p
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}

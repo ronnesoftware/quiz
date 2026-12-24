@@ -1,26 +1,52 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #2b1768;
+  --foreground: #fff8ee;
+  --card: #fff8ee;
+  --ink: #2a1848;
+  --muted: #6d5a86;
+  --accent: #ff6a2a;
+  --accent-ink: #fff8ee;
+  --line: #eadcc8;
+  --danger: #c4334a;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-line: var(--line);
+  --color-danger: var(--danger);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+body {
+  background:
+    radial-gradient(circle at 12% 8%, #ff6a2a66, transparent 28%),
+    radial-gradient(circle at 88% 0%, #2dd4bf55, transparent 26%),
+    linear-gradient(180deg, #3d1d96 0%, #1f4f96 58%, #163868 100%);
+  background-attachment: fixed;
+  color: var(--foreground);
+  font-family: var(--font-sans), system-ui, sans-serif;
+}
+
+@keyframes image-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(48px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+.animate-image-in {
+  animation: image-slide-in 0.55s ease-out;
 }
