@@ -1,11 +1,23 @@
 import "server-only";
 
+import { io } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { adminTokensMatch, createAdminToken, hashAdminToken } from "@/lib/auth/admin-token";
 import { generateRoomCode } from "@/lib/game/code";
 import type { RoomPlayer, RoomSnapshot } from "@/lib/game/types";
 
 const maxPlayers = 16;
+export const finishedRoomTtlMs = 15 * 60 * 1000;
+
+export async function deleteExpiredFinishedRooms() {
+  await io();
+  const admin = createAdminClient();
+  const cutoff = new Date(Date.now() - finishedRoomTtlMs).toISOString();
+  const removed = await admin.from("rooms").delete().eq("phase", "finished").lt("updated_at", cutoff);
+  if (removed.error) {
+    throw removed.error;
+  }
+}
 
 export type { RoomPlayer, RoomSnapshot };
 
@@ -19,6 +31,7 @@ export async function createRoom(quizId: string | null): Promise<
   | { ok: true; code: string; adminToken: string }
   | Failure
 > {
+  await deleteExpiredFinishedRooms();
   const admin = createAdminClient();
   const quiz = await resolveQuiz(admin, quizId);
   if ("error" in quiz) {

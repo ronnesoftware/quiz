@@ -60,7 +60,9 @@ export function QuizList({ quizzes }: { quizzes: QuizSummary[] }) {
       <header className="flex items-start justify-between gap-4">
         <div className="flex flex-col gap-2">
           <h1 className="text-3xl font-semibold tracking-tight">Quiz</h1>
-          <p className="text-base leading-7 text-foreground/80">Välj ett quiz eller skapa ett nytt.</p>
+          <p className="text-base leading-7 text-foreground/80">
+            Välj ett quiz eller skapa ett nytt. Avslutade rum tas bort automatiskt efter 15 minuter.
+          </p>
         </div>
         <LogoutButton />
       </header>

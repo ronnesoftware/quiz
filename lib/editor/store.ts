@@ -2,6 +2,7 @@ import "server-only";
 
 import { createAdminClient } from "@/lib/supabase/admin";
 import { parseQuestionBody, type QuestionType } from "@/lib/game/question-content";
+import { deleteExpiredFinishedRooms } from "@/lib/game/rooms";
 import type { EditorQuestion, EditorQuiz } from "@/lib/editor/types";
 
 export type { EditorQuestion, EditorQuiz };
@@ -14,6 +15,7 @@ export function isUuid(value: string) {
 }
 
 export async function listQuizzes() {
+  await deleteExpiredFinishedRooms();
   const admin = createAdminClient();
   const result = await admin
     .from("quizzes")
@@ -86,10 +88,22 @@ export async function renameQuiz(quizId: string, title: string) {
 }
 
 export async function deleteQuiz(quizId: string) {
+  await deleteExpiredFinishedRooms();
   const admin = createAdminClient();
   const result = await admin.from("quizzes").delete().eq("id", quizId);
   if (result.error?.code === "23503") {
-    return { ok: false as const, status: 400, error: "Quizet används av ett rum." };
+    const rooms = await admin.from("rooms").select("phase").eq("quiz_id", quizId);
+    if (rooms.error) {
+      throw rooms.error;
+    }
+    const ongoing = (rooms.data ?? []).some((room) => room.phase !== "finished");
+    return {
+      ok: false as const,
+      status: 400,
+      error: ongoing
+        ? "Quizet används av ett pågående rum."
+        : "Quizet används av ett nyss avslutat rum. Rummet tas bort automatiskt efter 15 minuter.",
+    };
   }
   if (result.error) {
     throw result.error;

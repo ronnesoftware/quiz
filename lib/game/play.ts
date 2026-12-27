@@ -11,6 +11,7 @@ import {
   pointsForStep,
 } from "@/lib/game/scoring";
 import { answerModeOf, isAcceptedAnswer, youtubeVideoId } from "@/lib/game/question-content";
+import { deleteExpiredFinishedRooms } from "@/lib/game/rooms";
 import { isStoredAudio, isStoredVideo } from "@/lib/media/ref";
 import { signedMediaUrl } from "@/lib/media/server";
 import type { PlayState, RoomPhase, ScreenState } from "@/lib/game/types";
@@ -110,6 +111,11 @@ export async function nextQuestion(code: string, adminToken: string | null): Pro
       .eq("phase", "reveal");
     if (updated.error) {
       throw updated.error;
+    }
+    try {
+      await deleteExpiredFinishedRooms();
+    } catch (error) {
+      console.error(error);
     }
     return { ok: true };
   }

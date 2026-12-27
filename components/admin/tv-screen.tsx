@@ -15,6 +15,10 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
   }));
   const syncedFor = useRef<string | null>(null);
   const [audioReady, setAudioReady] = useState(false);
+  const [tvMode, setTvMode] = useState(false);
+  const [portrait, setPortrait] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const nativeFullscreen = useRef(false);
 
   async function enableAudio() {
     try {
@@ -65,6 +69,75 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
       image.src = src;
     }
   }, [screen.imageSrcs]);
+
+  useEffect(() => {
+    const media = window.matchMedia("(orientation: portrait)");
+    const sync = () => setPortrait(media.matches);
+    sync();
+    media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  }, []);
+
+  useEffect(() => {
+    function onFullscreenChange() {
+      if (nativeFullscreen.current && !fullscreenElement()) {
+        nativeFullscreen.current = false;
+        setTvMode(false);
+      }
+    }
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        nativeFullscreen.current = false;
+        setTvMode(false);
+        void exitDocumentFullscreen();
+      }
+    }
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    document.addEventListener("webkitfullscreenchange", onFullscreenChange);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("fullscreenchange", onFullscreenChange);
+      document.removeEventListener("webkitfullscreenchange", onFullscreenChange);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, []);
+
+  async function enterTvMode() {
+    setTvMode(true);
+    const node = rootRef.current ?? document.documentElement;
+    try {
+      await requestNodeFullscreen(node);
+    } catch {
+      try {
+        await requestNodeFullscreen(document.documentElement);
+      } catch {
+        // iOS Safari often blocks element fullscreen; CSS TV mode still applies.
+      }
+    }
+    nativeFullscreen.current = Boolean(fullscreenElement());
+    try {
+      await (
+        window.screen.orientation as ScreenOrientation & { lock?: (mode: string) => Promise<void> }
+      ).lock?.("landscape");
+    } catch {
+      // Orientation lock is unavailable on many phones, including iOS Safari.
+    }
+  }
+
+  async function exitTvMode() {
+    setTvMode(false);
+    nativeFullscreen.current = false;
+    try {
+      await exitDocumentFullscreen();
+    } catch {
+      // Already left fullscreen, or the browser never entered it.
+    }
+    try {
+      (window.screen.orientation as ScreenOrientation & { unlock?: () => void }).unlock?.();
+    } catch {
+      // Ignore unlock failures on browsers without orientation lock.
+    }
+  }
 
   useEffect(() => {
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -157,24 +230,38 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
     stepRemaining !== null && screen.stepSeconds ? stepRemaining / (screen.stepSeconds * 1000) : 0;
 
   return (
-    <div className="fixed inset-0 z-10 flex flex-col overflow-hidden bg-[radial-gradient(circle_at_12%_8%,#ff6a2a66,transparent_28%),radial-gradient(circle_at_88%_0%,#2dd4bf55,transparent_26%),linear-gradient(180deg,#3d1d96_0%,#1f4f96_58%,#163868_100%)] text-foreground">
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-6 py-4">
+    <div
+      ref={rootRef}
+      className={`fixed inset-0 z-10 overflow-hidden text-foreground ${
+        tvMode
+          ? "flex items-center justify-center bg-black"
+          : "flex flex-col bg-[radial-gradient(circle_at_12%_8%,#ff6a2a66,transparent_28%),radial-gradient(circle_at_88%_0%,#2dd4bf55,transparent_26%),linear-gradient(180deg,#3d1d96_0%,#1f4f96_58%,#163868_100%)]"
+      }`}
+    >
+      <div
+        className={
+          tvMode
+            ? "relative flex h-[min(100dvh,calc(100vw*9/16))] w-[min(100vw,calc(100dvh*16/9))] flex-col overflow-hidden bg-[radial-gradient(circle_at_12%_8%,#ff6a2a66,transparent_28%),radial-gradient(circle_at_88%_0%,#2dd4bf55,transparent_26%),linear-gradient(180deg,#3d1d96_0%,#1f4f96_58%,#163868_100%)] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
+            : "flex h-full min-h-0 w-full flex-col overflow-hidden"
+        }
+      >
+      <div className={`flex min-h-0 flex-1 flex-col overflow-hidden ${tvMode ? "px-4 py-3" : "px-6 py-4"}`}>
         {screen.phase === "finished" ? (
           <Finished scores={screen.scores} />
         ) : screen.phase === "reveal" ? (
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-6">
             {screen.prompt ? (
-              <p className="max-w-5xl shrink-0 text-center text-3xl font-semibold tracking-tight sm:text-4xl">
+              <p className={`max-w-5xl shrink-0 text-center font-semibold tracking-tight ${tvMode ? "text-2xl" : "text-3xl sm:text-4xl"}`}>
                 {screen.prompt}
               </p>
             ) : null}
-            <p className="max-w-5xl rounded-3xl bg-card px-8 py-6 text-center text-5xl font-semibold text-accent shadow-lg sm:text-7xl">
+            <p className={`max-w-5xl rounded-3xl bg-card px-8 py-6 text-center font-semibold text-accent shadow-lg ${tvMode ? "text-4xl" : "text-5xl sm:text-7xl"}`}>
               {screen.facit}
             </p>
           </div>
         ) : (
           <>
-            <p className="mx-auto max-w-6xl shrink-0 text-center text-3xl font-semibold tracking-tight sm:text-4xl">
+            <p className={`mx-auto max-w-6xl shrink-0 text-center font-semibold tracking-tight ${tvMode ? "text-xl" : "text-3xl sm:text-4xl"}`}>
               {screen.prompt || "Fråga"}
             </p>
             <div className="flex min-h-0 w-full flex-1 items-stretch justify-center py-2">
@@ -215,6 +302,7 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
                   points={screen.imagePoints}
                   visibleCount={visibleCount}
                   activeIndex={visibleCount - 1}
+                  compact={tvMode}
                 />
               ) : (
                 <p className="max-w-3xl self-center rounded-3xl bg-card px-6 py-5 text-center text-2xl text-ink shadow-lg">
@@ -223,14 +311,14 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
               )}
             </div>
             {imageQuestion && stepRemaining !== null ? (
-              <div className="mx-auto flex w-full max-w-3xl shrink-0 flex-col gap-2" suppressHydrationWarning>
-                <div className="flex items-baseline justify-between gap-4 text-xl font-semibold sm:text-2xl">
+              <div className={`mx-auto flex w-full max-w-3xl shrink-0 flex-col ${tvMode ? "gap-1" : "gap-2"}`} suppressHydrationWarning>
+                <div className={`flex items-baseline justify-between gap-4 font-semibold ${tvMode ? "text-base" : "text-xl sm:text-2xl"}`}>
                   <span>
                     Bild {visibleCount} · {screen.imagePoints[visibleCount - 1] ?? 0} poäng
                   </span>
                   <span className="text-foreground/80">Tid kvar på bilden</span>
                 </div>
-                <div className="h-5 overflow-hidden rounded-full bg-foreground/20">
+                <div className={`overflow-hidden rounded-full bg-foreground/20 ${tvMode ? "h-3" : "h-5"}`}>
                   <div
                     className="h-full rounded-full bg-accent transition-[width] duration-200"
                     style={{ width: `${Math.max(0, Math.min(100, stepProgress * 100))}%` }}
@@ -238,12 +326,12 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
                 </div>
               </div>
             ) : musicQuestion && remaining !== null ? (
-              <div className="mx-auto flex w-full max-w-3xl shrink-0 flex-col gap-2" suppressHydrationWarning>
-                <div className="flex items-baseline justify-between gap-4 text-xl font-semibold sm:text-2xl">
+              <div className={`mx-auto flex w-full max-w-3xl shrink-0 flex-col ${tvMode ? "gap-1" : "gap-2"}`} suppressHydrationWarning>
+                <div className={`flex items-baseline justify-between gap-4 font-semibold ${tvMode ? "text-base" : "text-xl sm:text-2xl"}`}>
                   <span>{screen.musicPoints} poäng</span>
                   <span className="text-foreground/80">Tid kvar att svara</span>
                 </div>
-                <div className="h-5 overflow-hidden rounded-full bg-foreground/20">
+                <div className={`overflow-hidden rounded-full bg-foreground/20 ${tvMode ? "h-3" : "h-5"}`}>
                   <div
                     className="h-full rounded-full bg-accent transition-[width] duration-200"
                     style={{ width: `${Math.max(0, Math.min(100, musicProgress * 100))}%` }}
@@ -251,14 +339,14 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
                 </div>
               </div>
             ) : seconds !== null ? (
-              <p className="shrink-0 text-center text-6xl font-semibold tabular-nums text-accent sm:text-7xl" suppressHydrationWarning>
+              <p className={`shrink-0 text-center font-semibold tabular-nums text-accent ${tvMode ? "text-4xl" : "text-6xl sm:text-7xl"}`} suppressHydrationWarning>
                 {seconds}
               </p>
             ) : null}
           </>
         )}
       </div>
-      <div className="flex items-center justify-between gap-4 border-t border-foreground/20 px-6 py-3 text-sm text-foreground/80">
+      <div className={`flex flex-wrap items-center justify-between gap-2 border-t border-foreground/20 text-sm text-foreground/80 ${tvMode ? "px-4 py-2" : "px-6 py-3"}`}>
         <span>
           {screen.phase === "finished"
             ? "Slut"
@@ -273,20 +361,73 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
             Aktivera ljud
           </button>
         )}
-        {screen.phase === "reveal" ? (
+        <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => void onNext()}
-            className="rounded-full bg-accent px-4 py-2 font-semibold text-accent-ink"
+            onClick={() => void (tvMode ? exitTvMode() : enterTvMode())}
+            className="rounded-full bg-card px-3 py-2 font-semibold text-ink"
           >
-            Nästa fråga
+            {tvMode ? "Avsluta TV-läge" : "TV-läge"}
           </button>
-        ) : (
-          <span className="rounded-xl bg-card px-3 py-1 font-semibold tracking-[0.18em] text-ink">{code}</span>
-        )}
+          {screen.phase === "reveal" ? (
+            <button
+              type="button"
+              onClick={() => void onNext()}
+              className="rounded-full bg-accent px-4 py-2 font-semibold text-accent-ink"
+            >
+              Nästa fråga
+            </button>
+          ) : (
+            <span className="rounded-xl bg-card px-3 py-1 font-semibold tracking-[0.18em] text-ink">{code}</span>
+          )}
+        </div>
       </div>
+      </div>
+      {tvMode && portrait ? (
+        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-4 bg-black/85 px-8 text-center">
+          <p className="text-3xl font-semibold">Rotera telefonen</p>
+          <p className="max-w-sm text-base leading-7 text-foreground/80">
+            Håll telefonen liggande så fyller frågan 16:9 och ser bra ut när du castar till Apple TV.
+          </p>
+          <button
+            type="button"
+            onClick={() => void exitTvMode()}
+            className="rounded-full bg-card px-5 py-3 text-base font-semibold text-ink"
+          >
+            Avsluta TV-läge
+          </button>
+        </div>
+      ) : null}
     </div>
   );
+}
+
+function fullscreenElement() {
+  const doc = document as Document & { webkitFullscreenElement?: Element | null };
+  return document.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
+}
+
+async function requestNodeFullscreen(node: HTMLElement) {
+  const el = node as HTMLElement & { webkitRequestFullscreen?: () => Promise<void> | void };
+  if (el.requestFullscreen) {
+    await el.requestFullscreen();
+    return;
+  }
+  if (el.webkitRequestFullscreen) {
+    await el.webkitRequestFullscreen();
+  }
+}
+
+async function exitDocumentFullscreen() {
+  const doc = document as Document & { webkitExitFullscreen?: () => Promise<void> | void };
+  if (!fullscreenElement()) {
+    return;
+  }
+  if (document.exitFullscreen) {
+    await document.exitFullscreen();
+    return;
+  }
+  await doc.webkitExitFullscreen?.();
 }
 
 function MusicStage({
@@ -391,21 +532,23 @@ function MusicStage({
   }, [durationSeconds, nowMs, src, startedAt]);
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-col items-center justify-center gap-4">
+    <div className="flex h-full min-h-0 w-full flex-col items-center justify-center gap-3 overflow-hidden">
       {src ? <audio ref={audioRef} src={src} preload="auto" playsInline /> : null}
-      <div className="flex aspect-square h-auto max-h-[min(100%,22rem)] w-[min(100%,22rem)] items-center justify-center rounded-full bg-card text-ink shadow-lg">
-        <MusicIcon />
+      <div className="flex min-h-0 w-full flex-1 items-center justify-center">
+        <div className="flex aspect-square h-[min(100%,16rem)] w-auto max-h-full max-w-full items-center justify-center rounded-full bg-card text-ink shadow-lg">
+          <MusicIcon />
+        </div>
       </div>
       {blocked ? (
         <button
           type="button"
           onClick={() => void playClip()}
-          className="shrink-0 rounded-full bg-accent px-6 py-3 text-2xl font-semibold text-accent-ink"
+          className="shrink-0 rounded-full bg-accent px-5 py-2 text-lg font-semibold text-accent-ink sm:px-6 sm:py-3 sm:text-2xl"
         >
           Spela ljudet
         </button>
       ) : (
-        <p className="shrink-0 text-2xl font-semibold text-foreground/80">Lyssna på låten</p>
+        <p className="shrink-0 text-lg font-semibold text-foreground/80 sm:text-2xl">Lyssna på låten</p>
       )}
     </div>
   );
@@ -413,7 +556,7 @@ function MusicStage({
 
 function MusicIcon() {
   return (
-    <svg viewBox="0 0 64 64" className="h-28 w-28 sm:h-36 sm:w-36" aria-hidden="true">
+    <svg viewBox="0 0 64 64" className="h-1/2 w-1/2" aria-hidden="true">
       <path
         fill="currentColor"
         d="M26 10v30.2A10 10 0 1 0 32 50V22.5l18-4.2V36a10 10 0 1 0 6 9.2V8.8L26 10Zm0 40a4 4 0 1 1 0-8 4 4 0 0 1 0 8Zm24-4.8a4 4 0 1 1 0-8 4 4 0 0 1 0 8Z"
@@ -427,11 +570,13 @@ function ImageStrip({
   points,
   visibleCount,
   activeIndex,
+  compact = false,
 }: {
   srcs: string[];
   points: number[];
   visibleCount: number;
   activeIndex: number;
+  compact?: boolean;
 }) {
   const visibleSrcs = srcs.slice(0, Math.max(visibleCount, 0));
   const columns = visibleSrcs.length <= 1 ? 1 : 2;
@@ -459,7 +604,7 @@ function ImageStrip({
             className="h-full min-h-0 w-full flex-1 rounded-3xl object-contain"
           />
           <figcaption
-            className={`shrink-0 text-center text-xl font-semibold sm:text-2xl ${
+            className={`shrink-0 text-center font-semibold ${compact ? "text-base" : "text-xl sm:text-2xl"} ${
               index === activeIndex ? "text-accent" : "text-foreground"
             }`}
           >

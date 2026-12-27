@@ -12,6 +12,8 @@ export function PlayerRound({ code, initial }: { code: string; initial: PlayStat
   const [state, setState] = useState(initial);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [pendingChoice, setPendingChoice] = useState<number | null>(null);
+  const [pendingText, setPendingText] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [now, setNow] = useState(() => Date.now());
   const [clock, setClock] = useState(() => ({
@@ -20,6 +22,7 @@ export function PlayerRound({ code, initial }: { code: string; initial: PlayStat
   }));
   const syncedFor = useRef<string | null>(null);
   const questionIndexRef = useRef(initial.questionIndex);
+  const submittingRef = useRef(false);
 
   const load = useCallback(async () => {
     const response = await fetch(`/api/rooms/${code}/play`, { headers: roomHeaders(code) });
@@ -31,9 +34,29 @@ export function PlayerRound({ code, initial }: { code: string; initial: PlayStat
       questionIndexRef.current = body.questionIndex;
       setDraft("");
       setError(null);
+      setPendingChoice(null);
+      setPendingText(null);
+    } else if (body.hasAnswered) {
+      setPendingChoice(null);
+      setPendingText(null);
     }
     setClock({ server: new Date(body.serverNow).getTime(), client: Date.now() });
-    setState(body);
+    setState((current) => {
+      if (
+        body.questionIndex === current.questionIndex &&
+        current.hasAnswered &&
+        !body.hasAnswered &&
+        body.phase === "question"
+      ) {
+        return {
+          ...body,
+          hasAnswered: true,
+          yourChoice: current.yourChoice,
+          yourText: current.yourText,
+        };
+      }
+      return body;
+    });
   }, [code]);
 
   useEffect(() => {
@@ -95,10 +118,17 @@ export function PlayerRound({ code, initial }: { code: string; initial: PlayStat
     void fetch(`/api/rooms/${code}/sync`, { method: "POST" }).then(() => load());
   }, [code, load, remaining, state.phase, state.questionIndex, state.questionStartedAt]);
 
+  function unlockPending() {
+    setPendingChoice(null);
+    setPendingText(null);
+  }
+
   async function choose(choice: number) {
-    if (sending || state.hasAnswered) {
+    if (submittingRef.current || state.hasAnswered || pendingChoice !== null || pendingText !== null) {
       return;
     }
+    submittingRef.current = true;
+    setPendingChoice(choice);
     setSending(true);
     setError(null);
     try {
@@ -111,25 +141,33 @@ export function PlayerRound({ code, initial }: { code: string; initial: PlayStat
       });
       const body = (await response.json()) as { accepted?: boolean; error?: string; reason?: string };
       if (!response.ok) {
+        unlockPending();
         setError(body.error ?? "Kunde inte skicka svaret.");
         return;
       }
       if (body.accepted === false && body.reason === "closed") {
+        unlockPending();
         setError("Tiden är ute.");
+        return;
       }
-      await load();
+      void load();
     } catch {
+      unlockPending();
       setError("Kunde inte nå servern.");
     } finally {
+      submittingRef.current = false;
       setSending(false);
     }
   }
 
   async function sendText(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (sending || state.hasAnswered) {
+    const text = draft.trim();
+    if (submittingRef.current || state.hasAnswered || pendingChoice !== null || pendingText !== null || text.length === 0) {
       return;
     }
+    submittingRef.current = true;
+    setPendingText(text);
     setSending(true);
     setError(null);
     try {
@@ -138,20 +176,25 @@ export function PlayerRound({ code, initial }: { code: string; initial: PlayStat
       const response = await fetch(`/api/rooms/${code}/answer`, {
         method: "POST",
         headers,
-        body: JSON.stringify({ text: draft }),
+        body: JSON.stringify({ text }),
       });
       const body = (await response.json()) as { accepted?: boolean; error?: string; reason?: string };
       if (!response.ok) {
+        unlockPending();
         setError(body.error ?? "Kunde inte skicka svaret.");
         return;
       }
       if (body.accepted === false && body.reason === "closed") {
+        unlockPending();
         setError("Tiden är ute.");
+        return;
       }
-      await load();
+      void load();
     } catch {
+      unlockPending();
       setError("Kunde inte nå servern.");
     } finally {
+      submittingRef.current = false;
       setSending(false);
     }
   }
@@ -194,7 +237,10 @@ export function PlayerRound({ code, initial }: { code: string; initial: PlayStat
     );
   }
 
-  const locked = state.phase === "reveal" || state.hasAnswered || remaining === 0;
+  const answered = state.hasAnswered || pendingChoice !== null || pendingText !== null;
+  const locked = state.phase === "reveal" || answered || remaining === 0;
+  const shownChoice = pendingChoice ?? state.yourChoice;
+  const shownText = pendingText ?? state.yourText;
 
   return (
     <div className="flex flex-col gap-6">
@@ -231,7 +277,7 @@ export function PlayerRound({ code, initial }: { code: string; initial: PlayStat
       {state.input?.kind === "choice" ? (
         <div className="flex flex-col gap-3">
           {state.input.options.map((option, index) => {
-            const selected = state.yourChoice === index;
+            const selected = shownChoice === index;
             return (
               <button
                 key={`${index}-${option}`}
@@ -253,7 +299,7 @@ export function PlayerRound({ code, initial }: { code: string; initial: PlayStat
           <label className="flex flex-col gap-2 text-sm font-medium">
             Ditt svar
             <input
-              value={state.hasAnswered ? (state.yourText ?? "") : draft}
+              value={answered ? (shownText ?? "") : draft}
               onChange={(event) => setDraft(event.target.value)}
               maxLength={80}
               disabled={locked || sending}
@@ -261,18 +307,18 @@ export function PlayerRound({ code, initial }: { code: string; initial: PlayStat
               className="h-14 rounded-2xl border border-line bg-card px-4 text-xl text-ink"
             />
           </label>
-          {state.hasAnswered || state.phase === "reveal" ? null : (
+          {answered || state.phase === "reveal" ? null : (
             <button
               type="submit"
               disabled={sending || remaining === 0 || draft.trim().length === 0}
               className="h-14 rounded-2xl bg-accent text-xl font-semibold text-accent-ink disabled:opacity-50"
             >
-              {sending ? "Skickar…" : "Svara"}
+              Svara
             </button>
           )}
         </form>
       ) : null}
-      {state.phase === "question" && state.hasAnswered ? <p className="text-base">Svaret är låst.</p> : null}
+      {state.phase === "question" && answered ? <p className="text-base">Svaret är låst.</p> : null}
       {error ? <p className="text-sm text-danger">{error}</p> : null}
     </div>
   );

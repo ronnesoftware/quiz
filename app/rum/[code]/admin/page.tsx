@@ -1,3 +1,4 @@
+import type { Viewport } from "next";
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { Suspense } from "react";
@@ -5,6 +6,11 @@ import { TvScreen } from "@/components/admin/tv-screen";
 import { normalizeRoomCode } from "@/lib/game/code";
 import { getScreen } from "@/lib/game/play";
 import { adminCookieName } from "@/lib/game/storage";
+
+export const viewport: Viewport = {
+  viewportFit: "cover",
+  themeColor: "#3d1d96",
+};
 
 export default function AdminPage({ params }: PageProps<"/rum/[code]/admin">) {
   return (
