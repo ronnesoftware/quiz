@@ -6,9 +6,11 @@ import {
   currentStepNumber,
   deadlineMs,
   imagePointsOf,
+  leaderboardReady,
   musicDurationOf,
   musicPointsOf,
   pointsForStep,
+  revealStartedAtOf,
 } from "@/lib/game/scoring";
 import { answerModeOf, isAcceptedAnswer, youtubeVideoId } from "@/lib/game/question-content";
 import { deleteExpiredFinishedRooms } from "@/lib/game/rooms";
@@ -33,6 +35,8 @@ type RoomRow = {
   phase: RoomPhase;
   question_index: number;
   question_started_at: string | null;
+  player_view: unknown;
+  updated_at: string;
 };
 
 export async function startGame(code: string, adminToken: string | null): Promise<{ ok: true } | Failure> {
@@ -94,6 +98,10 @@ export async function nextQuestion(code: string, adminToken: string | null): Pro
   }
   if (room.phase !== "reveal") {
     return { ok: false, status: 400, error: "Facit visas först när tiden är ute." };
+  }
+  const revealStartedAt = revealStartedAtOf(room.player_view, room.updated_at);
+  if (!leaderboardReady(revealStartedAt, Date.now())) {
+    return { ok: false, status: 400, error: "Vänta tills ställningen visas." };
   }
 
   const questions = await loadQuestions(room.quiz_id);
@@ -305,27 +313,46 @@ export async function getScreen(code: string, adminToken: string | null): Promis
   const showFacit = room.phase === "reveal" || room.phase === "finished";
   const imageSrcs = showImages ? await Promise.all(images.map((image) => signedMediaUrl(image))) : [];
   const imagePoints = question?.type === "bilder_text" ? imagePointsOf(question.content, images.length) : [];
+  const admin = createAdminClient();
+  const [quiz, players] = await Promise.all([
+    admin.from("quizzes").select("title").eq("id", room.quiz_id).single(),
+    admin.from("players").select("id, name").eq("room_id", room.id).order("created_at"),
+  ]);
+  if (quiz.error || players.error) {
+    throw quiz.error ?? players.error;
+  }
 
   return {
     phase: room.phase,
     questionIndex: room.question_index,
     questionCount: questions.length,
     questionStartedAt: room.question_started_at,
-    stepSeconds: question?.step_seconds ?? null,
-    stepCount: stepCountOf(question),
+    stepSeconds: room.phase === "lobby" ? null : (question?.step_seconds ?? null),
+    stepCount: room.phase === "lobby" ? 1 : stepCountOf(question),
     serverNow: new Date().toISOString(),
-    prompt: question ? textField(question.content.prompt) : null,
+    quizTitle: quiz.data.title as string,
+    players: (players.data ?? []).map((player) => ({
+      id: player.id as string,
+      name: player.name as string,
+    })),
+    prompt: room.phase === "lobby" ? null : question ? textField(question.content.prompt) : null,
     videoId: showMedia && video && !isStoredVideo(video.videoUrl) ? youtubeVideoId(video.videoUrl) : null,
     videoSrc: showMedia && video && isStoredVideo(video.videoUrl) ? await signedMediaUrl(video.videoUrl) : null,
     audioSrc: showMedia && audio && isStoredAudio(audio.audioUrl) ? await signedMediaUrl(audio.audioUrl) : null,
     imageSrcs,
-    imagePoints,
-    musicQuestion: question?.type === "musik",
-    musicPoints: question?.type === "musik" ? musicPointsOf(question.content) : 0,
+    imagePoints: room.phase === "lobby" ? [] : imagePoints,
+    musicQuestion: room.phase !== "lobby" && question?.type === "musik",
+    musicPoints: room.phase !== "lobby" && question?.type === "musik" ? musicPointsOf(question.content) : 0,
     musicDurationSeconds:
-      question?.type === "musik" ? musicDurationOf(question.content, question.step_seconds) : 0,
+      room.phase !== "lobby" && question?.type === "musik"
+        ? musicDurationOf(question.content, question.step_seconds)
+        : 0,
     facit: showFacit && question && room.phase === "reveal" ? facitText(question) : null,
-    scores: room.phase === "finished" ? (await loadScores(room.id)).map((row) => ({ name: row.name, score: row.score })) : [],
+    revealStartedAt: room.phase === "reveal" ? revealStartedAtOf(room.player_view, room.updated_at) : null,
+    scores:
+      room.phase === "reveal" || room.phase === "finished"
+        ? (await loadScores(room.id)).map((row) => ({ name: row.name, score: row.score }))
+        : [],
   };
 }
 
@@ -347,15 +374,19 @@ async function syncIfDue(room: RoomRow | null): Promise<RoomRow> {
   }
 
   const admin = createAdminClient();
+  const revealStartedAt = new Date().toISOString();
   const updated = await admin
     .from("rooms")
     .update({
       phase: "reveal",
-      player_view: playerView("reveal", room.question_index, questions, room.question_started_at),
+      player_view: {
+        ...playerView("reveal", room.question_index, questions, room.question_started_at),
+        revealStartedAt,
+      },
     })
     .eq("id", room.id)
     .eq("phase", "question")
-    .select("id, code, quiz_id, phase, question_index, question_started_at");
+    .select("id, code, quiz_id, phase, question_index, question_started_at, player_view, updated_at");
 
   if (updated.error) {
     throw updated.error;
@@ -475,7 +506,7 @@ async function loadRoom(code: string | null): Promise<RoomRow | null> {
   const admin = createAdminClient();
   const result = await admin
     .from("rooms")
-    .select("id, code, quiz_id, phase, question_index, question_started_at")
+    .select("id, code, quiz_id, phase, question_index, question_started_at, player_view, updated_at")
     .eq("code", code)
     .maybeSingle();
   if (result.error) {

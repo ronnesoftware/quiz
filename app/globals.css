@@ -1,15 +1,19 @@
 @import "tailwindcss";
 
 :root {
-  --background: #2b1768;
-  --foreground: #fff8ee;
-  --card: #fff8ee;
-  --ink: #2a1848;
-  --muted: #6d5a86;
-  --accent: #ff6a2a;
-  --accent-ink: #fff8ee;
-  --line: #eadcc8;
-  --danger: #c4334a;
+  --background: #101826;
+  --foreground: #f3eee4;
+  --card: #f6f0e6;
+  --ink: #1b1713;
+  --muted: #6f675c;
+  --accent: #d4a017;
+  --accent-ink: #1b1713;
+  --line: #e3d7c4;
+  --danger: #d64545;
+  --danger-ink: #fff7f6;
+  --success: #1f9a62;
+  --success-ink: #f4fff8;
+  --stage: #101826;
 }
 
 @theme inline {
@@ -22,18 +26,35 @@
   --color-accent-ink: var(--accent-ink);
   --color-line: var(--line);
   --color-danger: var(--danger);
-  --font-sans: var(--font-geist-sans);
+  --color-danger-ink: var(--danger-ink);
+  --color-success: var(--success);
+  --color-success-ink: var(--success-ink);
+  --font-sans: var(--font-outfit);
+  --font-display: var(--font-fraunces);
   --font-mono: var(--font-geist-mono);
 }
 
 body {
-  background:
-    radial-gradient(circle at 12% 8%, #ff6a2a66, transparent 28%),
-    radial-gradient(circle at 88% 0%, #2dd4bf55, transparent 26%),
-    linear-gradient(180deg, #3d1d96 0%, #1f4f96 58%, #163868 100%);
+  background-color: var(--stage);
+  background-image:
+    radial-gradient(ellipse 80% 50% at 50% -10%, #d4a01722, transparent 55%),
+    radial-gradient(ellipse 60% 40% at 100% 100%, #1f4f9633, transparent 50%),
+    linear-gradient(180deg, #152033 0%, #101826 48%, #0c121c 100%);
   background-attachment: fixed;
   color: var(--foreground);
   font-family: var(--font-sans), system-ui, sans-serif;
+}
+
+.stage-bg {
+  background-color: var(--stage);
+  background-image:
+    radial-gradient(ellipse 80% 50% at 50% -10%, #d4a01722, transparent 55%),
+    radial-gradient(ellipse 60% 40% at 100% 100%, #1f4f9633, transparent 50%),
+    linear-gradient(180deg, #152033 0%, #101826 48%, #0c121c 100%);
+}
+
+.font-display {
+  font-family: var(--font-display), Georgia, serif;
 }
 
 @keyframes image-slide-in {
@@ -49,4 +70,131 @@ body {
 
 .animate-image-in {
   animation: image-slide-in 0.55s ease-out;
+}
+
+@keyframes result-flash-ok {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 #1f9a6200, 0 12px 30px #00000033;
+    filter: brightness(1);
+  }
+  50% {
+    box-shadow: 0 0 0 12px #1f9a6255, 0 12px 36px #1f9a6266;
+    filter: brightness(1.08);
+  }
+}
+
+@keyframes result-flash-bad {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 #d6454500, 0 12px 30px #00000033;
+    filter: brightness(1);
+  }
+  50% {
+    box-shadow: 0 0 0 12px #d6454555, 0 12px 36px #d6454566;
+    filter: brightness(1.08);
+  }
+}
+
+.animate-result-ok {
+  animation: result-flash-ok 0.7s ease-in-out 4;
+}
+
+.animate-result-bad {
+  animation: result-flash-bad 0.7s ease-in-out 4;
+}
+
+@keyframes music-bar {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.music-eq span {
+  display: block;
+  width: 0.45rem;
+  height: 1.5rem;
+  border-radius: 999px;
+  background: currentColor;
+  transform-origin: center bottom;
+  animation: music-bar 0.9s ease-in-out infinite;
+}
+
+.music-eq span:nth-child(2) {
+  animation-delay: 0.15s;
+  height: 2.1rem;
+}
+
+.music-eq span:nth-child(3) {
+  animation-delay: 0.3s;
+  height: 1.3rem;
+}
+
+.music-eq span:nth-child(4) {
+  animation-delay: 0.45s;
+  height: 1.8rem;
+}
+
+@keyframes timer-urgent {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.28;
+    transform: scale(1.08);
+  }
+}
+
+@keyframes timer-bar-urgent {
+  0%,
+  100% {
+    filter: brightness(1);
+    box-shadow: 0 0 0 0 #d6454500;
+  }
+  50% {
+    filter: brightness(1.28);
+    box-shadow: 0 0 16px #d64545cc;
+  }
+}
+
+@keyframes winner-glow {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 #d4a01700, 0 10px 24px #00000033;
+    transform: scale(1);
+  }
+  50% {
+    box-shadow: 0 0 0 8px #d4a01755, 0 14px 32px #d4a01766;
+    transform: scale(1.015);
+  }
+}
+
+.animate-timer-urgent {
+  animation: timer-urgent 0.55s ease-in-out infinite;
+}
+
+.animate-timer-bar {
+  animation: timer-bar-urgent 0.55s ease-in-out infinite;
+}
+
+.animate-winner {
+  animation: winner-glow 1.1s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-image-in,
+  .animate-result-ok,
+  .animate-result-bad,
+  .animate-timer-urgent,
+  .animate-timer-bar,
+  .animate-winner,
+  .music-eq span {
+    animation: none;
+  }
 }

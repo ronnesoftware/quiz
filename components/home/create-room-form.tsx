@@ -43,7 +43,7 @@ export function CreateRoomForm({ quizzes }: { quizzes: QuizOption[] }) {
   }
 
   return (
-    <form onSubmit={onSubmit} className="flex flex-col gap-4 rounded-3xl bg-card p-5 text-ink shadow-lg">
+    <form onSubmit={onSubmit} className="flex flex-col gap-4 rounded-[1.6rem] border border-white/10 bg-card p-5 text-ink shadow-[0_18px_50px_#00000040]">
       {quizzes.length > 0 ? (
         <fieldset className="flex flex-col gap-2">
           <legend className="text-sm font-medium">Quiz</legend>

@@ -20,9 +20,9 @@ export function JoinRoomForm() {
   }
 
   return (
-    <form onSubmit={onSubmit} className="flex flex-col gap-4 rounded-3xl bg-card p-5 text-ink shadow-lg">
+    <form onSubmit={onSubmit} className="flex flex-col gap-4 rounded-[1.6rem] border border-white/10 bg-card p-5 text-ink shadow-[0_18px_50px_#00000040]">
       <div className="flex flex-col gap-1">
-        <h2 className="text-2xl font-semibold">Gå med i rum</h2>
+        <h2 className="font-display text-2xl font-semibold">Gå med i rum</h2>
         <p className="text-sm leading-6 text-muted">Skriv koden du fått av den som skapade rummet.</p>
       </div>
       <label className="flex flex-col gap-2 text-sm font-medium">

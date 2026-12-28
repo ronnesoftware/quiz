@@ -1,8 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ScoreBoard } from "@/components/game/score-board";
+import { Countdown, TimerBar } from "@/components/game/timer-display";
+import { JoinQr } from "@/components/lobby/join-qr";
+import { useTvMode } from "@/components/tv/use-tv-mode";
 import { roomHeaders } from "@/lib/game/client-auth";
-import { currentStepNumber, currentStepRemainingMs, deadlineMs } from "@/lib/game/scoring";
+import { currentStepNumber, currentStepRemainingMs, deadlineMs, leaderboardReady } from "@/lib/game/scoring";
 import type { ScreenState } from "@/lib/game/types";
 
 export function TvScreen({ code, initial }: { code: string; initial: ScreenState }) {
@@ -15,10 +19,8 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
   }));
   const syncedFor = useRef<string | null>(null);
   const [audioReady, setAudioReady] = useState(false);
-  const [tvMode, setTvMode] = useState(false);
-  const [portrait, setPortrait] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
-  const nativeFullscreen = useRef(false);
+  const [starting, setStarting] = useState(false);
+  const { tvMode, portrait, rootRef, enterTvMode, exitTvMode } = useTvMode();
 
   async function enableAudio() {
     try {
@@ -71,75 +73,6 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
   }, [screen.imageSrcs]);
 
   useEffect(() => {
-    const media = window.matchMedia("(orientation: portrait)");
-    const sync = () => setPortrait(media.matches);
-    sync();
-    media.addEventListener("change", sync);
-    return () => media.removeEventListener("change", sync);
-  }, []);
-
-  useEffect(() => {
-    function onFullscreenChange() {
-      if (nativeFullscreen.current && !fullscreenElement()) {
-        nativeFullscreen.current = false;
-        setTvMode(false);
-      }
-    }
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        nativeFullscreen.current = false;
-        setTvMode(false);
-        void exitDocumentFullscreen();
-      }
-    }
-    document.addEventListener("fullscreenchange", onFullscreenChange);
-    document.addEventListener("webkitfullscreenchange", onFullscreenChange);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("fullscreenchange", onFullscreenChange);
-      document.removeEventListener("webkitfullscreenchange", onFullscreenChange);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, []);
-
-  async function enterTvMode() {
-    setTvMode(true);
-    const node = rootRef.current ?? document.documentElement;
-    try {
-      await requestNodeFullscreen(node);
-    } catch {
-      try {
-        await requestNodeFullscreen(document.documentElement);
-      } catch {
-        // iOS Safari often blocks element fullscreen; CSS TV mode still applies.
-      }
-    }
-    nativeFullscreen.current = Boolean(fullscreenElement());
-    try {
-      await (
-        window.screen.orientation as ScreenOrientation & { lock?: (mode: string) => Promise<void> }
-      ).lock?.("landscape");
-    } catch {
-      // Orientation lock is unavailable on many phones, including iOS Safari.
-    }
-  }
-
-  async function exitTvMode() {
-    setTvMode(false);
-    nativeFullscreen.current = false;
-    try {
-      await exitDocumentFullscreen();
-    } catch {
-      // Already left fullscreen, or the browser never entered it.
-    }
-    try {
-      (window.screen.orientation as ScreenOrientation & { unlock?: () => void }).unlock?.();
-    } catch {
-      // Ignore unlock failures on browsers without orientation lock.
-    }
-  }
-
-  useEffect(() => {
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
     if (!supabaseUrl) {
       return;
@@ -159,6 +92,9 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
             void load();
           },
         )
+        .on("postgres_changes", { event: "*", schema: "public", table: "players" }, () => {
+          void load();
+        })
         .subscribe();
       remove = () => {
         void getBrowserSupabase().removeChannel(channel);
@@ -205,8 +141,29 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
     await load();
   }
 
-  const seconds = remaining === null ? null : Math.ceil(remaining / 1000);
+  async function onStart() {
+    setStarting(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/rooms/${code}/start`, {
+        method: "POST",
+        headers: roomHeaders(code),
+      });
+      const body = (await response.json()) as { error?: string };
+      if (!response.ok) {
+        setError(body.error ?? "Kunde inte starta spelet.");
+        return;
+      }
+      await load();
+    } catch {
+      setError("Kunde inte nå servern.");
+    } finally {
+      setStarting(false);
+    }
+  }
+
   const serverNow = clock.server + (now - clock.client);
+  const showLeaderboard = screen.phase === "reveal" && leaderboardReady(screen.revealStartedAt, serverNow);
   const imageQuestion = screen.imageSrcs.length > 0;
   const musicQuestion = screen.musicQuestion;
   const musicProgress =
@@ -235,33 +192,37 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
       className={`fixed inset-0 z-10 overflow-hidden text-foreground ${
         tvMode
           ? "flex items-center justify-center bg-black"
-          : "flex flex-col bg-[radial-gradient(circle_at_12%_8%,#ff6a2a66,transparent_28%),radial-gradient(circle_at_88%_0%,#2dd4bf55,transparent_26%),linear-gradient(180deg,#3d1d96_0%,#1f4f96_58%,#163868_100%)]"
+          : "stage-bg flex flex-col"
       }`}
     >
       <div
         className={
           tvMode
-            ? "relative flex h-[min(100dvh,calc(100vw*9/16))] w-[min(100vw,calc(100dvh*16/9))] flex-col overflow-hidden bg-[radial-gradient(circle_at_12%_8%,#ff6a2a66,transparent_28%),radial-gradient(circle_at_88%_0%,#2dd4bf55,transparent_26%),linear-gradient(180deg,#3d1d96_0%,#1f4f96_58%,#163868_100%)] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
+            ? "stage-bg relative flex h-[min(100dvh,calc(100vw*9/16))] w-[min(100vw,calc(100dvh*16/9))] flex-col overflow-hidden pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
             : "flex h-full min-h-0 w-full flex-col overflow-hidden"
         }
       >
       <div className={`flex min-h-0 flex-1 flex-col overflow-hidden ${tvMode ? "px-4 py-3" : "px-6 py-4"}`}>
-        {screen.phase === "finished" ? (
-          <Finished scores={screen.scores} />
+        {screen.phase === "lobby" ? (
+          <LobbyStage code={code} quizTitle={screen.quizTitle} players={screen.players} tvMode={tvMode} />
+        ) : screen.phase === "finished" ? (
+          <ScoreBoard scores={screen.scores} title="Slutresultat" compact={tvMode} celebrate />
+        ) : screen.phase === "reveal" && showLeaderboard ? (
+          <ScoreBoard scores={screen.scores} title="Ställningen" compact={tvMode} />
         ) : screen.phase === "reveal" ? (
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-6">
             {screen.prompt ? (
-              <p className={`max-w-5xl shrink-0 text-center font-semibold tracking-tight ${tvMode ? "text-2xl" : "text-3xl sm:text-4xl"}`}>
+              <p className={`font-display max-w-5xl shrink-0 text-center font-semibold tracking-tight ${tvMode ? "text-2xl" : "text-3xl sm:text-4xl"}`}>
                 {screen.prompt}
               </p>
             ) : null}
-            <p className={`max-w-5xl rounded-3xl bg-card px-8 py-6 text-center font-semibold text-accent shadow-lg ${tvMode ? "text-4xl" : "text-5xl sm:text-7xl"}`}>
+            <p className={`max-w-5xl rounded-[1.6rem] border border-white/10 bg-card px-8 py-6 text-center font-semibold text-ink shadow-[0_18px_50px_#00000040] ${tvMode ? "text-4xl" : "text-5xl sm:text-7xl"}`}>
               {screen.facit}
             </p>
           </div>
         ) : (
           <>
-            <p className={`mx-auto max-w-6xl shrink-0 text-center font-semibold tracking-tight ${tvMode ? "text-xl" : "text-3xl sm:text-4xl"}`}>
+            <p className={`font-display mx-auto max-w-6xl shrink-0 text-center font-semibold tracking-tight ${tvMode ? "text-xl" : "text-3xl sm:text-4xl"}`}>
               {screen.prompt || "Fråga"}
             </p>
             <div className="flex min-h-0 w-full flex-1 items-stretch justify-center py-2">
@@ -318,12 +279,11 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
                   </span>
                   <span className="text-foreground/80">Tid kvar på bilden</span>
                 </div>
-                <div className={`overflow-hidden rounded-full bg-foreground/20 ${tvMode ? "h-3" : "h-5"}`}>
-                  <div
-                    className="h-full rounded-full bg-accent transition-[width] duration-200"
-                    style={{ width: `${Math.max(0, Math.min(100, stepProgress * 100))}%` }}
-                  />
-                </div>
+                <TimerBar
+                  progress={stepProgress}
+                  remainingMs={stepRemaining}
+                  className={tvMode ? "h-3" : "h-5"}
+                />
               </div>
             ) : musicQuestion && remaining !== null ? (
               <div className={`mx-auto flex w-full max-w-3xl shrink-0 flex-col ${tvMode ? "gap-1" : "gap-2"}`} suppressHydrationWarning>
@@ -331,29 +291,34 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
                   <span>{screen.musicPoints} poäng</span>
                   <span className="text-foreground/80">Tid kvar att svara</span>
                 </div>
-                <div className={`overflow-hidden rounded-full bg-foreground/20 ${tvMode ? "h-3" : "h-5"}`}>
-                  <div
-                    className="h-full rounded-full bg-accent transition-[width] duration-200"
-                    style={{ width: `${Math.max(0, Math.min(100, musicProgress * 100))}%` }}
-                  />
-                </div>
+                <TimerBar
+                  progress={musicProgress}
+                  remainingMs={remaining}
+                  className={tvMode ? "h-3" : "h-5"}
+                />
               </div>
-            ) : seconds !== null ? (
-              <p className={`shrink-0 text-center font-semibold tabular-nums text-accent ${tvMode ? "text-4xl" : "text-6xl sm:text-7xl"}`} suppressHydrationWarning>
-                {seconds}
-              </p>
+            ) : remaining !== null ? (
+              <Countdown
+                remainingMs={remaining}
+                accent
+                className={`shrink-0 text-center ${tvMode ? "text-4xl" : "text-6xl sm:text-7xl"}`}
+              />
             ) : null}
           </>
         )}
       </div>
       <div className={`flex flex-wrap items-center justify-between gap-2 border-t border-foreground/20 text-sm text-foreground/80 ${tvMode ? "px-4 py-2" : "px-6 py-3"}`}>
         <span>
-          {screen.phase === "finished"
-            ? "Slut"
-            : `Fråga ${Math.min(screen.questionIndex + 1, screen.questionCount)} av ${screen.questionCount}`}
+          {screen.phase === "lobby"
+            ? "Lobby"
+            : screen.phase === "finished"
+              ? "Slut"
+              : `Fråga ${Math.min(screen.questionIndex + 1, screen.questionCount)} av ${screen.questionCount}`}
         </span>
         {error ? (
           <span className="text-danger">{error}</span>
+        ) : screen.phase === "lobby" ? (
+          <span className="text-foreground/70">Sätt på TV-läget innan du startar</span>
         ) : audioReady ? (
           <span />
         ) : (
@@ -369,7 +334,24 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
           >
             {tvMode ? "Avsluta TV-läge" : "TV-läge"}
           </button>
-          {screen.phase === "reveal" ? (
+          {screen.phase === "lobby" ? (
+            <>
+              <a
+                href={`/rum/${code}`}
+                className="rounded-full bg-card px-3 py-2 font-semibold text-ink"
+              >
+                Till lobbyn
+              </a>
+              <button
+                type="button"
+                disabled={starting || screen.questionCount === 0}
+                onClick={() => void onStart()}
+                className="rounded-full bg-accent px-4 py-2 font-semibold text-accent-ink disabled:opacity-40"
+              >
+                {starting ? "Startar…" : "Starta spelet"}
+              </button>
+            </>
+          ) : screen.phase === "reveal" && showLeaderboard ? (
             <button
               type="button"
               onClick={() => void onNext()}
@@ -402,32 +384,48 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
   );
 }
 
-function fullscreenElement() {
-  const doc = document as Document & { webkitFullscreenElement?: Element | null };
-  return document.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
-}
-
-async function requestNodeFullscreen(node: HTMLElement) {
-  const el = node as HTMLElement & { webkitRequestFullscreen?: () => Promise<void> | void };
-  if (el.requestFullscreen) {
-    await el.requestFullscreen();
-    return;
-  }
-  if (el.webkitRequestFullscreen) {
-    await el.webkitRequestFullscreen();
-  }
-}
-
-async function exitDocumentFullscreen() {
-  const doc = document as Document & { webkitExitFullscreen?: () => Promise<void> | void };
-  if (!fullscreenElement()) {
-    return;
-  }
-  if (document.exitFullscreen) {
-    await document.exitFullscreen();
-    return;
-  }
-  await doc.webkitExitFullscreen?.();
+function LobbyStage({
+  code,
+  quizTitle,
+  players,
+  tvMode,
+}: {
+  code: string;
+  quizTitle: string;
+  players: { id: string; name: string }[];
+  tvMode: boolean;
+}) {
+  return (
+    <div className={`flex min-h-0 flex-1 gap-4 overflow-hidden ${tvMode ? "flex-row items-center" : "flex-col sm:flex-row sm:items-center"}`}>
+      <div className="flex shrink-0 flex-col items-center justify-center gap-3">
+        <p className="text-sm font-semibold tracking-[0.2em] text-accent uppercase">{quizTitle}</p>
+        <h1 className={`font-display text-center font-semibold tracking-tight ${tvMode ? "text-3xl" : "text-4xl"}`}>Scanna för att gå med</h1>
+        <JoinQr code={code} large={tvMode} />
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden rounded-[1.6rem] border border-white/10 bg-card p-4 text-ink shadow-[0_18px_50px_#00000040]">
+        <div className="flex items-baseline justify-between gap-3">
+          <h2 className="font-display text-2xl font-semibold">Med i rummet</h2>
+          <p className="text-sm font-semibold text-muted">{players.length} spelare</p>
+        </div>
+        {players.length === 0 ? (
+          <p className="rounded-2xl border border-line bg-white px-4 py-8 text-center text-lg text-muted">
+            Ingen har gått med än.
+          </p>
+        ) : (
+          <ul className="grid min-h-0 flex-1 grid-cols-1 gap-2 overflow-hidden sm:grid-cols-2">
+            {players.map((player) => (
+              <li key={player.id} className="flex items-center gap-3 rounded-2xl border border-line bg-white px-4 py-3 text-xl font-semibold">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-ink text-sm text-accent">
+                  {player.name.slice(0, 1).toUpperCase()}
+                </span>
+                {player.name}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
 }
 
 function MusicStage({
@@ -535,8 +533,14 @@ function MusicStage({
     <div className="flex h-full min-h-0 w-full flex-col items-center justify-center gap-3 overflow-hidden">
       {src ? <audio ref={audioRef} src={src} preload="auto" playsInline /> : null}
       <div className="flex min-h-0 w-full flex-1 items-center justify-center">
-        <div className="flex aspect-square h-[min(100%,16rem)] w-auto max-h-full max-w-full items-center justify-center rounded-full bg-card text-ink shadow-lg">
+        <div className="flex aspect-square h-[min(100%,16rem)] w-auto max-h-full max-w-full flex-col items-center justify-center gap-4 rounded-full border border-white/10 bg-card text-ink shadow-[0_18px_50px_#00000040]">
           <MusicIcon />
+          <div className="music-eq flex items-end gap-1.5 text-accent" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+            <span />
+          </div>
         </div>
       </div>
       {blocked ? (
@@ -556,11 +560,17 @@ function MusicStage({
 
 function MusicIcon() {
   return (
-    <svg viewBox="0 0 64 64" className="h-1/2 w-1/2" aria-hidden="true">
+    <svg viewBox="0 0 64 64" className="h-[38%] w-[38%]" aria-hidden="true">
       <path
-        fill="currentColor"
-        d="M26 10v30.2A10 10 0 1 0 32 50V22.5l18-4.2V36a10 10 0 1 0 6 9.2V8.8L26 10Zm0 40a4 4 0 1 1 0-8 4 4 0 0 1 0 8Zm24-4.8a4 4 0 1 1 0-8 4 4 0 0 1 0 8Z"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="3.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        d="M26 44.5V16.8L50 12v27.2"
       />
+      <circle cx="20.5" cy="45.5" r="6.2" fill="currentColor" />
+      <circle cx="44.5" cy="40.2" r="6.2" fill="currentColor" />
     </svg>
   );
 }
@@ -616,23 +626,3 @@ function ImageStrip({
   );
 }
 
-function Finished({ scores }: { scores: { name: string; score: number }[] }) {
-  return (
-    <div className="flex min-h-0 w-full max-w-5xl flex-1 flex-col gap-4 self-center overflow-hidden">
-      <h1 className="shrink-0 text-center text-5xl font-semibold">Slutresultat</h1>
-      <ol className={`grid min-h-0 flex-1 gap-2 ${scores.length > 8 ? "grid-cols-2" : "grid-cols-1"}`}>
-        {scores.map((row, index) => (
-          <li
-            key={row.name}
-            className="flex items-baseline justify-between rounded-2xl bg-card px-5 py-3 text-3xl text-ink shadow-sm"
-          >
-            <span>
-              {index + 1}. {row.name}
-            </span>
-            <span className="tabular-nums">{row.score}</span>
-          </li>
-        ))}
-      </ol>
-    </div>
-  );
-}

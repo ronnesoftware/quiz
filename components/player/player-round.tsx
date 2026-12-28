@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { roomHeaders } from "@/lib/game/client-auth";
 import { currentStepNumber, currentStepRemainingMs, deadlineMs } from "@/lib/game/scoring";
+import { ScoreBoard } from "@/components/game/score-board";
+import { Countdown, TimerBar } from "@/components/game/timer-display";
 import type { PlayState } from "@/lib/game/types";
 
 export function PlayerRound({ code, initial }: { code: string; initial: PlayState }) {
@@ -202,7 +204,7 @@ export function PlayerRound({ code, initial }: { code: string; initial: PlayStat
   if (!state.you) {
     return (
       <div className="flex flex-col gap-4">
-        <h1 className="text-3xl font-semibold tracking-tight">Välj namn först</h1>
+        <h1 className="font-display text-3xl font-semibold tracking-tight">Välj namn först</h1>
         <Link href={`/rum/${code}`} className="text-sm font-semibold underline">
           Till rummet
         </Link>
@@ -211,27 +213,13 @@ export function PlayerRound({ code, initial }: { code: string; initial: PlayStat
   }
 
   if (state.phase === "finished") {
-    return (
-      <div className="flex flex-col gap-6">
-        <h1 className="text-3xl font-semibold tracking-tight">Slutresultat</h1>
-        <ol className="flex flex-col gap-2">
-          {state.scores.map((row, index) => (
-            <li key={row.name} className="flex justify-between rounded-xl bg-card px-4 py-3 text-lg text-ink shadow-sm">
-              <span>
-                {index + 1}. {row.name}
-              </span>
-              <span className="tabular-nums">{row.score}</span>
-            </li>
-          ))}
-        </ol>
-      </div>
-    );
+    return <ScoreBoard scores={state.scores} title="Slutresultat" compact celebrate />;
   }
 
   if (state.input?.kind === "wait") {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 py-16 text-center">
-        <h1 className="text-3xl font-semibold tracking-tight">Titta på TV:n</h1>
+        <h1 className="font-display text-3xl font-semibold tracking-tight">Titta på TV:n</h1>
         <p className="text-base text-foreground/80">Frågan går inte att svara på just nu.</p>
       </div>
     );
@@ -249,9 +237,7 @@ export function PlayerRound({ code, initial }: { code: string; initial: PlayStat
           Fråga {state.questionIndex + 1} av {state.questionCount}
         </p>
         {remaining !== null && !state.imageQuestion && !state.musicQuestion ? (
-          <p className="text-2xl font-semibold tabular-nums" suppressHydrationWarning>
-            {Math.ceil(remaining / 1000)}
-          </p>
+          <Countdown remainingMs={remaining} className="text-2xl" />
         ) : null}
       </div>
       {state.phase === "question" && remaining !== null && state.imageQuestion && state.questionStartedAt && state.stepSeconds ? (
@@ -284,7 +270,7 @@ export function PlayerRound({ code, initial }: { code: string; initial: PlayStat
                 type="button"
                 disabled={locked || sending}
                 onClick={() => void choose(index)}
-                className={`min-h-16 rounded-2xl border px-4 text-left text-xl font-semibold ${
+                className={`min-h-16 rounded-2xl border px-4 text-left text-xl font-semibold shadow-sm ${
                   selected ? "border-accent bg-accent text-accent-ink" : "border-line bg-card text-ink"
                 } disabled:opacity-60`}
               >
@@ -304,7 +290,7 @@ export function PlayerRound({ code, initial }: { code: string; initial: PlayStat
               maxLength={80}
               disabled={locked || sending}
               autoComplete="off"
-              className="h-14 rounded-2xl border border-line bg-card px-4 text-xl text-ink"
+              className="h-14 rounded-2xl border border-line bg-card px-4 text-xl text-ink shadow-sm"
             />
           </label>
           {answered || state.phase === "reveal" ? null : (
@@ -334,13 +320,18 @@ function AnswerResult({
   answered: boolean;
 }) {
   const ok = Boolean(correct);
+  const missed = !answered;
   return (
     <div
-      className={`rounded-3xl px-5 py-5 text-center shadow-lg ${
-        ok ? "bg-accent text-accent-ink" : "bg-card text-ink"
+      className={`rounded-3xl px-5 py-6 text-center shadow-lg ${
+        ok
+          ? "animate-result-ok bg-success text-success-ink"
+          : missed
+            ? "animate-result-bad bg-card text-ink"
+            : "animate-result-bad bg-danger text-danger-ink"
       }`}
     >
-      <p className="text-3xl font-semibold">{ok ? "Rätt!" : answered ? "Fel" : "Inget svar"}</p>
+      <p className="font-display text-4xl font-semibold">{ok ? "Rätt!" : answered ? "Fel" : "Inget svar"}</p>
       <p className="mt-1 text-lg font-semibold">{ok ? `${points ?? 0} poäng` : "0 poäng"}</p>
     </div>
   );
@@ -370,12 +361,7 @@ function MusicTimer({
         <p className="text-sm font-semibold">{audioPlaying ? "Musiken spelas" : "Tid att svara"}</p>
         <p className="text-lg font-semibold text-accent">{points} poäng</p>
       </div>
-      <div className="h-4 overflow-hidden rounded-full bg-foreground/20">
-        <div
-          className="h-full rounded-full bg-accent transition-[width] duration-200"
-          style={{ width: `${Math.max(0, Math.min(100, progress * 100))}%` }}
-        />
-      </div>
+      <TimerBar progress={progress} remainingMs={remainingMs} className="h-4" />
     </div>
   );
 }
@@ -406,12 +392,7 @@ function ImageTimer({
         </p>
         <p className="text-lg font-semibold text-accent">{currentPoints} poäng</p>
       </div>
-      <div className="h-4 overflow-hidden rounded-full bg-foreground/20">
-        <div
-          className="h-full rounded-full bg-accent transition-[width] duration-200"
-          style={{ width: `${Math.max(0, Math.min(100, progress * 100))}%` }}
-        />
-      </div>
+      <TimerBar progress={progress} remainingMs={remaining} className="h-4" />
       <div className="flex flex-wrap gap-2">
         {imagePoints.map((points, index) => (
           <span

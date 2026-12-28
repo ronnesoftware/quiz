@@ -37,7 +37,7 @@ export function LoginForm() {
   return (
     <form onSubmit={onSubmit} className="flex flex-col gap-4 rounded-3xl bg-card p-5 text-ink shadow-lg">
       <header className="flex flex-col gap-2">
-        <h1 className="text-3xl font-semibold tracking-tight">Redigera quiz</h1>
+        <h1 className="font-display text-3xl font-semibold tracking-tight">Redigera quiz</h1>
         <p className="text-base leading-7 text-muted">Skriv lösenordet för att ändra frågorna.</p>
       </header>
       <label className="flex flex-col gap-2 text-sm font-medium">

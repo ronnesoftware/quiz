@@ -52,6 +52,8 @@ export type ScreenState = {
   stepSeconds: number | null;
   stepCount: number;
   serverNow: string;
+  quizTitle: string;
+  players: RoomPlayer[];
   prompt: string | null;
   videoId: string | null;
   videoSrc: string | null;
@@ -62,5 +64,6 @@ export type ScreenState = {
   musicPoints: number;
   musicDurationSeconds: number;
   facit: string | null;
+  revealStartedAt: string | null;
   scores: ScoreRow[];
 };

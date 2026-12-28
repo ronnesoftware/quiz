@@ -1,5 +1,29 @@
 const pointsByStep = [10, 8, 6, 4, 2] as const;
 
+export const facitHoldMs = 5000;
+export const urgentTimerMs = 5000;
+
+export function isTimerUrgent(remainingMs: number | null) {
+  return remainingMs !== null && remainingMs > 0 && remainingMs <= urgentTimerMs;
+}
+
+export function revealStartedAtOf(playerView: unknown, fallback: string | null) {
+  if (playerView && typeof playerView === "object" && "revealStartedAt" in playerView) {
+    const value = (playerView as { revealStartedAt?: unknown }).revealStartedAt;
+    if (typeof value === "string" && value.length > 0) {
+      return value;
+    }
+  }
+  return fallback;
+}
+
+export function leaderboardReady(revealStartedAt: string | null, nowMs: number) {
+  if (!revealStartedAt) {
+    return true;
+  }
+  return nowMs >= new Date(revealStartedAt).getTime() + facitHoldMs;
+}
+
 export function pointsForStep(stepNumber: number) {
   if (stepNumber < 1 || stepNumber > pointsByStep.length) {
     return 0;

@@ -1,3 +1,4 @@
+import type { Viewport } from "next";
 import { cookies } from "next/headers";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -5,6 +6,11 @@ import { Lobby } from "@/components/lobby/lobby";
 import { normalizeRoomCode } from "@/lib/game/code";
 import { getRoomSnapshot } from "@/lib/game/rooms";
 import { adminCookieName, playerCookieName } from "@/lib/game/storage";
+
+export const viewport: Viewport = {
+  viewportFit: "cover",
+  themeColor: "#101826",
+};
 
 const uuidPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;

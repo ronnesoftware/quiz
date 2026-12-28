@@ -9,7 +9,7 @@ import { adminCookieName } from "@/lib/game/storage";
 
 export const viewport: Viewport = {
   viewportFit: "cover",
-  themeColor: "#3d1d96",
+  themeColor: "#101826",
 };
 
 export default function AdminPage({ params }: PageProps<"/rum/[code]/admin">) {
