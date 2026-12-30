@@ -170,6 +170,11 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
     musicQuestion && remaining !== null && screen.stepSeconds
       ? remaining / (screen.stepSeconds * 1000)
       : 0;
+  const videoQuestion = Boolean(screen.videoSrc || screen.videoId);
+  const videoProgress =
+    videoQuestion && remaining !== null && screen.stepSeconds
+      ? remaining / (screen.stepSeconds * 1000)
+      : 0;
   const visibleCount =
     screen.phase === "question" && screen.questionStartedAt && screen.stepSeconds
       ? currentStepNumber(screen.questionStartedAt, screen.stepSeconds, screen.imageSrcs.length || 1, serverNow)
@@ -220,6 +225,48 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
               {screen.facit}
             </p>
           </div>
+        ) : videoQuestion ? (
+          <div className={`relative min-h-0 flex-1 overflow-hidden bg-black ${tvMode ? "-mx-4 -my-3" : "-mx-6 -my-4"}`}>
+            {screen.videoSrc ? (
+              <HostedVideo
+                src={screen.videoSrc}
+                startedAt={screen.questionStartedAt}
+                nowMs={serverNow}
+                audioReady={audioReady}
+              />
+            ) : (
+              <iframe
+                className="absolute inset-0 h-full w-full bg-black"
+                src={`https://www.youtube-nocookie.com/embed/${screen.videoId}?autoplay=1&rel=0&modestbranding=1`}
+                title="Frågevideon"
+                allow="autoplay; encrypted-media; picture-in-picture"
+                referrerPolicy="strict-origin-when-cross-origin"
+              />
+            )}
+            <div className="pointer-events-none absolute inset-x-0 top-0 z-10 bg-gradient-to-b from-black/80 via-black/45 to-transparent px-4 pb-12 pt-4">
+              <p className={`font-display mx-auto max-w-6xl text-center font-semibold tracking-tight text-foreground drop-shadow ${tvMode ? "text-xl" : "text-3xl sm:text-4xl"}`}>
+                {screen.prompt || "Fråga"}
+              </p>
+            </div>
+            {remaining !== null ? (
+              <div
+                className={`absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-black/85 via-black/50 to-transparent px-4 pb-4 pt-12 ${tvMode ? "gap-1" : "gap-2"}`}
+                suppressHydrationWarning
+              >
+                <div className={`mx-auto flex w-full max-w-3xl flex-col ${tvMode ? "gap-1" : "gap-2"}`}>
+                  <div className={`flex items-baseline justify-between gap-4 font-semibold text-foreground ${tvMode ? "text-base" : "text-xl sm:text-2xl"}`}>
+                    <span>{screen.videoPoints} poäng</span>
+                    <span className="text-foreground/80">Tid kvar att svara</span>
+                  </div>
+                  <TimerBar
+                    progress={videoProgress}
+                    remainingMs={remaining}
+                    className={tvMode ? "h-3" : "h-5"}
+                  />
+                </div>
+              </div>
+            ) : null}
+          </div>
         ) : (
           <>
             <p className={`font-display mx-auto max-w-6xl shrink-0 text-center font-semibold tracking-tight ${tvMode ? "text-xl" : "text-3xl sm:text-4xl"}`}>
@@ -234,29 +281,6 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
                   nowMs={serverNow}
                   audioReady={audioReady}
                 />
-              ) : screen.videoSrc ? (
-                <div className="flex h-full w-full max-w-6xl items-center justify-center overflow-hidden rounded-3xl bg-card p-3 shadow-lg">
-                  <video
-                    key={screen.videoSrc}
-                    className="max-h-full max-w-full rounded-2xl bg-black"
-                    src={screen.videoSrc}
-                    autoPlay
-                    playsInline
-                    controls
-                  />
-                </div>
-              ) : screen.videoId ? (
-                <div className="flex h-full w-full max-w-6xl items-center justify-center">
-                  <div className="aspect-video h-full max-h-full w-auto max-w-full overflow-hidden rounded-3xl bg-card p-3 shadow-lg">
-                    <iframe
-                      className="h-full w-full rounded-2xl bg-black"
-                      src={`https://www.youtube-nocookie.com/embed/${screen.videoId}?autoplay=1&rel=0&modestbranding=1`}
-                      title="Frågevideon"
-                      allow="autoplay; encrypted-media; picture-in-picture"
-                      referrerPolicy="strict-origin-when-cross-origin"
-                    />
-                  </div>
-                </div>
               ) : imageQuestion ? (
                 <ImageStrip
                   srcs={screen.imageSrcs}
@@ -424,6 +448,126 @@ function LobbyStage({
           </ul>
         )}
       </div>
+    </div>
+  );
+}
+
+function HostedVideo({
+  src,
+  startedAt,
+  nowMs,
+  audioReady,
+}: {
+  src: string;
+  startedAt: string | null;
+  nowMs: number;
+  audioReady: boolean;
+}) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [blocked, setBlocked] = useState(false);
+
+  function seekToClock(video: HTMLVideoElement) {
+    if (!startedAt) {
+      return 0;
+    }
+    const elapsed = Math.max(0, (nowMs - new Date(startedAt).getTime()) / 1000);
+    const duration = Number.isFinite(video.duration) ? video.duration : elapsed;
+    if (Number.isFinite(elapsed)) {
+      video.currentTime = Math.min(elapsed, Math.max(duration - 0.05, 0));
+    }
+    return elapsed;
+  }
+
+  async function playClip() {
+    const video = videoRef.current;
+    if (!video || !src) {
+      return;
+    }
+    seekToClock(video);
+    video.muted = false;
+    video.volume = 1;
+    try {
+      await video.play();
+      setBlocked(false);
+    } catch {
+      setBlocked(true);
+    }
+  }
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !src) {
+      return;
+    }
+    video.muted = false;
+    video.volume = 1;
+    video.disablePictureInPicture = true;
+    if (startedAt) {
+      const elapsed = Math.max(0, (Date.now() - new Date(startedAt).getTime()) / 1000);
+      if (Number.isFinite(elapsed) && Number.isFinite(video.duration) && video.duration > 0) {
+        video.currentTime = Math.min(elapsed, Math.max(video.duration - 0.05, 0));
+      }
+    }
+    let cancelled = false;
+    void video.play().then(
+      () => {
+        if (!cancelled) {
+          setBlocked(false);
+        }
+      },
+      () => {
+        if (!cancelled) {
+          setBlocked(true);
+        }
+      },
+    );
+    return () => {
+      cancelled = true;
+      video.pause();
+    };
+  }, [audioReady, src, startedAt]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !src || !startedAt || video.paused) {
+      return;
+    }
+    const elapsed = Math.max(0, (nowMs - new Date(startedAt).getTime()) / 1000);
+    if (Number.isFinite(video.duration) && elapsed >= video.duration) {
+      video.pause();
+      return;
+    }
+    if (Math.abs(video.currentTime - elapsed) > 0.8) {
+      const duration = Number.isFinite(video.duration) ? video.duration : elapsed;
+      video.currentTime = Math.min(elapsed, Math.max(duration - 0.05, 0));
+    }
+  }, [nowMs, src, startedAt]);
+
+  return (
+    <div className="absolute inset-0 overflow-hidden bg-black">
+      <video
+        ref={videoRef}
+        key={src}
+        className="hosted-video h-full w-full object-cover"
+        src={src}
+        autoPlay
+        playsInline
+        preload="auto"
+        controls={false}
+        disablePictureInPicture
+        disableRemotePlayback
+        controlsList="nodownload nofullscreen noremoteplayback"
+        onContextMenu={(event) => event.preventDefault()}
+      />
+      {blocked ? (
+        <button
+          type="button"
+          onClick={() => void playClip()}
+          className="absolute left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2 rounded-full bg-accent px-5 py-2 text-lg font-semibold text-accent-ink sm:px-6 sm:py-3 sm:text-2xl"
+        >
+          Spela videon
+        </button>
+      ) : null}
     </div>
   );
 }

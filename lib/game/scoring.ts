@@ -43,6 +43,10 @@ export function musicPointsOf(content: Record<string, unknown>) {
   return points;
 }
 
+export function videoPointsOf(content: Record<string, unknown>) {
+  return musicPointsOf(content);
+}
+
 export function musicAnswerSecondsOf(content: Record<string, unknown>) {
   const seconds = Number(content.answerSeconds);
   if (!Number.isInteger(seconds) || seconds < 0 || seconds > 180) {

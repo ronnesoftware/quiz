@@ -72,7 +72,12 @@ export function parseQuestionBody(body: unknown): { ok: true; value: ParsedQuest
     if (!youtubeVideoId(videoUrl) && !isStoredVideo(videoUrl)) {
       return { ok: false, error: "Ladda upp en video eller klistra in en YouTube-adress." };
     }
+    const points = Number(row.points);
+    if (!Number.isInteger(points) || points < 0 || points > 100) {
+      return { ok: false, error: "Poängen ska vara ett heltal mellan 0 och 100." };
+    }
     media.videoUrl = videoUrl;
+    media.points = points;
   } else if (type === "bilder_text") {
     const images = imageList(row.images);
     if (!Array.isArray(images)) {

@@ -183,6 +183,17 @@ function VideoFields({
           />
         </label>
       )}
+      <label className="flex flex-col gap-2 text-sm font-medium">
+        Poäng för rätt svar
+        <input
+          type="number"
+          min={0}
+          max={100}
+          value={draft.musicPoints}
+          onChange={(event) => update({ musicPoints: event.target.value })}
+          className={`h-12 ${fieldClass}`}
+        />
+      </label>
       {uploading ? <p className="text-sm text-muted">Laddar upp videon…</p> : null}
       {uploadError ? <p className="text-sm text-danger">{uploadError}</p> : null}
     </div>

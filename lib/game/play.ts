@@ -10,6 +10,7 @@ import {
   musicDurationOf,
   musicPointsOf,
   pointsForStep,
+  videoPointsOf,
   revealStartedAtOf,
 } from "@/lib/game/scoring";
 import { answerModeOf, isAcceptedAnswer, youtubeVideoId } from "@/lib/game/question-content";
@@ -212,7 +213,9 @@ export async function submitAnswer(
       ? (imagePoints[stepNumber - 1] ?? 0)
       : question.type === "musik"
         ? musicPointsOf(question.content)
-        : pointsForStep(1)
+        : question.type === "video_alternativ"
+          ? videoPointsOf(question.content)
+          : pointsForStep(1)
     : 0;
   const admin = createAdminClient();
   const inserted = await admin.from("answers").insert({
@@ -274,6 +277,8 @@ export async function getPlayState(code: string, playerId: string | null): Promi
     stepCount: stepCountOf(question),
     imageQuestion: question?.type === "bilder_text",
     imagePoints: question?.type === "bilder_text" ? imagePointsOf(question.content, images.length) : [],
+    videoQuestion: question?.type === "video_alternativ",
+    videoPoints: question?.type === "video_alternativ" ? videoPointsOf(question.content) : 0,
     musicQuestion: question?.type === "musik",
     musicPoints: question?.type === "musik" ? musicPointsOf(question.content) : 0,
     musicDurationSeconds:
@@ -341,6 +346,8 @@ export async function getScreen(code: string, adminToken: string | null): Promis
     audioSrc: showMedia && audio && isStoredAudio(audio.audioUrl) ? await signedMediaUrl(audio.audioUrl) : null,
     imageSrcs,
     imagePoints: room.phase === "lobby" ? [] : imagePoints,
+    videoPoints:
+      room.phase !== "lobby" && question?.type === "video_alternativ" ? videoPointsOf(question.content) : 0,
     musicQuestion: room.phase !== "lobby" && question?.type === "musik",
     musicPoints: room.phase !== "lobby" && question?.type === "musik" ? musicPointsOf(question.content) : 0,
     musicDurationSeconds:

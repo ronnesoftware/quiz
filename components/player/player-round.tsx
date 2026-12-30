@@ -236,7 +236,7 @@ export function PlayerRound({ code, initial }: { code: string; initial: PlayStat
         <p className="text-sm font-semibold tracking-wide text-foreground/70">
           Fråga {state.questionIndex + 1} av {state.questionCount}
         </p>
-        {remaining !== null && !state.imageQuestion && !state.musicQuestion ? (
+        {remaining !== null && !state.imageQuestion && !state.musicQuestion && !state.videoQuestion ? (
           <Countdown remainingMs={remaining} className="text-2xl" />
         ) : null}
       </div>
@@ -258,6 +258,9 @@ export function PlayerRound({ code, initial }: { code: string; initial: PlayStat
           nowMs={clock.server + (now - clock.client)}
           points={state.musicPoints}
         />
+      ) : null}
+      {state.phase === "question" && remaining !== null && state.videoQuestion && state.stepSeconds ? (
+        <VideoTimer remainingMs={remaining} durationSeconds={state.stepSeconds} points={state.videoPoints} />
       ) : null}
       {state.phase === "reveal" ? <AnswerResult correct={state.yourCorrect} points={state.yourPoints} answered={state.hasAnswered} /> : null}
       {state.input?.kind === "choice" ? (
@@ -333,6 +336,27 @@ function AnswerResult({
     >
       <p className="font-display text-4xl font-semibold">{ok ? "Rätt!" : answered ? "Fel" : "Inget svar"}</p>
       <p className="mt-1 text-lg font-semibold">{ok ? `${points ?? 0} poäng` : "0 poäng"}</p>
+    </div>
+  );
+}
+
+function VideoTimer({
+  remainingMs,
+  durationSeconds,
+  points,
+}: {
+  remainingMs: number;
+  durationSeconds: number;
+  points: number;
+}) {
+  const progress = remainingMs / (durationSeconds * 1000);
+  return (
+    <div className="flex flex-col gap-2" suppressHydrationWarning>
+      <div className="flex items-baseline justify-between gap-3">
+        <p className="text-sm font-semibold">Tid att svara</p>
+        <p className="text-lg font-semibold text-accent">{points} poäng</p>
+      </div>
+      <TimerBar progress={progress} remainingMs={remainingMs} className="h-4" />
     </div>
   );
 }

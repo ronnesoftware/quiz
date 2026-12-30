@@ -187,6 +187,15 @@ body {
   animation: winner-glow 1.1s ease-in-out infinite;
 }
 
+.hosted-video::-webkit-media-controls,
+.hosted-video::-webkit-media-controls-enclosure,
+.hosted-video::-webkit-media-controls-panel,
+.hosted-video::-webkit-media-controls-start-playback-button {
+  display: none !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-image-in,
   .animate-result-ok,

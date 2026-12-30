@@ -30,6 +30,8 @@ export type PlayState = {
   stepCount: number;
   imageQuestion: boolean;
   imagePoints: number[];
+  videoQuestion: boolean;
+  videoPoints: number;
   musicQuestion: boolean;
   musicPoints: number;
   musicDurationSeconds: number;
@@ -60,6 +62,7 @@ export type ScreenState = {
   audioSrc: string | null;
   imageSrcs: string[];
   imagePoints: number[];
+  videoPoints: number;
   musicQuestion: boolean;
   musicPoints: number;
   musicDurationSeconds: number;
