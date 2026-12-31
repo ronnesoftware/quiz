@@ -60,6 +60,9 @@ export type ScreenState = {
   videoId: string | null;
   videoSrc: string | null;
   audioSrc: string | null;
+  preloadVideoId: string | null;
+  preloadVideoSrc: string | null;
+  preloadAudioSrc: string | null;
   imageSrcs: string[];
   imagePoints: number[];
   videoPoints: number;

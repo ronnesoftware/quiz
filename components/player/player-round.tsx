@@ -44,20 +44,27 @@ export function PlayerRound({ code, initial }: { code: string; initial: PlayStat
     }
     setClock({ server: new Date(body.serverNow).getTime(), client: Date.now() });
     setState((current) => {
-      if (
+      const keepStartedAt =
+        current.phase === "question" &&
+        body.phase === "question" &&
         body.questionIndex === current.questionIndex &&
+        Boolean(current.questionStartedAt) &&
+        !body.questionStartedAt;
+      const next = keepStartedAt ? { ...body, questionStartedAt: current.questionStartedAt } : body;
+      if (
+        next.questionIndex === current.questionIndex &&
         current.hasAnswered &&
-        !body.hasAnswered &&
-        body.phase === "question"
+        !next.hasAnswered &&
+        next.phase === "question"
       ) {
         return {
-          ...body,
+          ...next,
           hasAnswered: true,
           yourChoice: current.yourChoice,
           yourText: current.yourText,
         };
       }
-      return body;
+      return next;
     });
   }, [code]);
 
@@ -119,6 +126,16 @@ export function PlayerRound({ code, initial }: { code: string; initial: PlayStat
     syncedFor.current = key;
     void fetch(`/api/rooms/${code}/sync`, { method: "POST" }).then(() => load());
   }, [code, load, remaining, state.phase, state.questionIndex, state.questionStartedAt]);
+
+  useEffect(() => {
+    if (state.phase !== "question" || state.questionStartedAt) {
+      return;
+    }
+    const id = window.setInterval(() => {
+      void fetch(`/api/rooms/${code}/sync`, { method: "POST" }).then(() => load());
+    }, 500);
+    return () => window.clearInterval(id);
+  }, [code, load, state.phase, state.questionStartedAt]);
 
   function unlockPending() {
     setPendingChoice(null);
@@ -226,7 +243,8 @@ export function PlayerRound({ code, initial }: { code: string; initial: PlayStat
   }
 
   const answered = state.hasAnswered || pendingChoice !== null || pendingText !== null;
-  const locked = state.phase === "reveal" || answered || remaining === 0;
+  const waitingForStart = state.phase === "question" && !state.questionStartedAt;
+  const locked = waitingForStart || state.phase === "reveal" || answered || remaining === 0;
   const shownChoice = pendingChoice ?? state.yourChoice;
   const shownText = pendingText ?? state.yourText;
 
@@ -261,6 +279,9 @@ export function PlayerRound({ code, initial }: { code: string; initial: PlayStat
       ) : null}
       {state.phase === "question" && remaining !== null && state.videoQuestion && state.stepSeconds ? (
         <VideoTimer remainingMs={remaining} durationSeconds={state.stepSeconds} points={state.videoPoints} />
+      ) : null}
+      {waitingForStart ? (
+        <p className="text-center text-base font-semibold text-foreground/80">Frågan startar när ljudet eller videon är igång.</p>
       ) : null}
       {state.phase === "reveal" ? <AnswerResult correct={state.yourCorrect} points={state.yourPoints} answered={state.hasAnswered} /> : null}
       {state.input?.kind === "choice" ? (
@@ -299,7 +320,7 @@ export function PlayerRound({ code, initial }: { code: string; initial: PlayStat
           {answered || state.phase === "reveal" ? null : (
             <button
               type="submit"
-              disabled={sending || remaining === 0 || draft.trim().length === 0}
+              disabled={sending || waitingForStart || remaining === 0 || draft.trim().length === 0}
               className="h-14 rounded-2xl bg-accent text-xl font-semibold text-accent-ink disabled:opacity-50"
             >
               Svara

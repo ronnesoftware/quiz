@@ -7,6 +7,7 @@ import {
   deadlineMs,
   imagePointsOf,
   leaderboardReady,
+  mediaHoldMs,
   musicDurationOf,
   musicPointsOf,
   pointsForStep,
@@ -57,7 +58,7 @@ export async function startGame(code: string, adminToken: string | null): Promis
     return { ok: false, status: 400, error: "Quizet har inga frågor än." };
   }
 
-  const startedAt = new Date().toISOString();
+  const startedAt = questionHoldsTimer(questions[0] ?? null) ? null : new Date().toISOString();
   const admin = createAdminClient();
   const updated = await admin
     .from("rooms")
@@ -73,6 +74,25 @@ export async function startGame(code: string, adminToken: string | null): Promis
   if (updated.error) {
     throw updated.error;
   }
+  return { ok: true };
+}
+
+export async function markMediaReady(
+  code: string,
+  adminToken: string | null,
+): Promise<{ ok: true } | Failure> {
+  const loaded = await loadRoom(code);
+  if (!loaded) {
+    return { ok: false, status: 404, error: "Rummet finns inte." };
+  }
+  if (!(await isAdmin(loaded.id, adminToken))) {
+    return { ok: false, status: 403, error: "Bara admin kan starta frågetiden." };
+  }
+  const room = await syncIfDue(loaded);
+  if (room.phase !== "question" || room.question_started_at) {
+    return { ok: true };
+  }
+  await beginQuestionClock(room);
   return { ok: true };
 }
 
@@ -129,7 +149,7 @@ export async function nextQuestion(code: string, adminToken: string | null): Pro
     return { ok: true };
   }
 
-  const startedAt = new Date().toISOString();
+  const startedAt = questionHoldsTimer(questions[nextIndex] ?? null) ? null : new Date().toISOString();
   const updated = await admin
     .from("rooms")
     .update({
@@ -318,6 +338,13 @@ export async function getScreen(code: string, adminToken: string | null): Promis
   const showFacit = room.phase === "reveal" || room.phase === "finished";
   const imageSrcs = showImages ? await Promise.all(images.map((image) => signedMediaUrl(image))) : [];
   const imagePoints = question?.type === "bilder_text" ? imagePointsOf(question.content, images.length) : [];
+  const preloadQuestion =
+    room.phase === "lobby"
+      ? (questions[0] ?? null)
+      : room.phase === "reveal"
+        ? (questions[room.question_index + 1] ?? null)
+        : null;
+  const preload = await preloadMedia(preloadQuestion);
   const admin = createAdminClient();
   const [quiz, players] = await Promise.all([
     admin.from("quizzes").select("title").eq("id", room.quiz_id).single(),
@@ -344,6 +371,9 @@ export async function getScreen(code: string, adminToken: string | null): Promis
     videoId: showMedia && video && !isStoredVideo(video.videoUrl) ? youtubeVideoId(video.videoUrl) : null,
     videoSrc: showMedia && video && isStoredVideo(video.videoUrl) ? await signedMediaUrl(video.videoUrl) : null,
     audioSrc: showMedia && audio && isStoredAudio(audio.audioUrl) ? await signedMediaUrl(audio.audioUrl) : null,
+    preloadVideoId: preload.videoId,
+    preloadVideoSrc: preload.videoSrc,
+    preloadAudioSrc: preload.audioSrc,
     imageSrcs,
     imagePoints: room.phase === "lobby" ? [] : imagePoints,
     videoPoints:
@@ -364,10 +394,16 @@ export async function getScreen(code: string, adminToken: string | null): Promis
 }
 
 async function syncIfDue(room: RoomRow | null): Promise<RoomRow> {
-  if (!room || room.phase !== "question" || !room.question_started_at) {
-    if (!room) {
-      throw new Error("Rummet saknas.");
+  if (!room) {
+    throw new Error("Rummet saknas.");
+  }
+  if (room.phase === "question" && !room.question_started_at) {
+    if (Date.now() - new Date(room.updated_at).getTime() < mediaHoldMs) {
+      return room;
     }
+    return beginQuestionClock(room);
+  }
+  if (room.phase !== "question" || !room.question_started_at) {
     return room;
   }
 
@@ -424,7 +460,7 @@ function playerView(
   phase: "question" | "reveal",
   index: number,
   questions: QuestionRow[],
-  startedAt: string,
+  startedAt: string | null,
 ) {
   const question = questions[index];
   const mode = question ? answerModeOf(question.type, question.content) : null;
@@ -478,6 +514,63 @@ function stepCountOf(question: QuestionRow | null) {
     return Math.max(readImages(question.content).length, 1);
   }
   return 1;
+}
+
+function questionHoldsTimer(question: QuestionRow | null) {
+  return question?.type === "musik" || question?.type === "video_alternativ";
+}
+
+async function preloadMedia(question: QuestionRow | null) {
+  const empty = { videoId: null, videoSrc: null, audioSrc: null };
+  if (!question) {
+    return empty;
+  }
+  if (question.type === "video_alternativ") {
+    const video = readVideo(question.content);
+    if (!video) {
+      return empty;
+    }
+    if (isStoredVideo(video.videoUrl)) {
+      return { videoId: null, videoSrc: await signedMediaUrl(video.videoUrl), audioSrc: null };
+    }
+    return { videoId: youtubeVideoId(video.videoUrl), videoSrc: null, audioSrc: null };
+  }
+  if (question.type === "musik") {
+    const audio = readAudio(question.content);
+    if (!audio || !isStoredAudio(audio.audioUrl)) {
+      return empty;
+    }
+    return { videoId: null, videoSrc: null, audioSrc: await signedMediaUrl(audio.audioUrl) };
+  }
+  return empty;
+}
+
+async function beginQuestionClock(room: RoomRow): Promise<RoomRow> {
+  const questions = await loadQuestions(room.quiz_id);
+  const startedAt = new Date().toISOString();
+  const admin = createAdminClient();
+  const updated = await admin
+    .from("rooms")
+    .update({
+      question_started_at: startedAt,
+      player_view: playerView("question", room.question_index, questions, startedAt),
+    })
+    .eq("id", room.id)
+    .eq("phase", "question")
+    .is("question_started_at", null)
+    .select("id, code, quiz_id, phase, question_index, question_started_at, player_view, updated_at");
+  if (updated.error) {
+    throw updated.error;
+  }
+  const next = updated.data?.[0] as RoomRow | undefined;
+  if (next) {
+    return next;
+  }
+  const fresh = await loadRoom(room.code);
+  if (!fresh) {
+    throw new Error("Rummet saknas.");
+  }
+  return fresh;
 }
 
 function readOptions(content: Record<string, unknown>) {

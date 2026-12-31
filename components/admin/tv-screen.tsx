@@ -18,9 +18,27 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
     client: Date.now(),
   }));
   const syncedFor = useRef<string | null>(null);
+  const readyFor = useRef<string | null>(null);
+  const screenRef = useRef(screen);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const audioRef = useRef<HTMLAudioElement>(null);
   const [audioReady, setAudioReady] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [mediaBlocked, setMediaBlocked] = useState(false);
   const { tvMode, portrait, rootRef, enterTvMode, exitTvMode } = useTvMode();
+
+  useEffect(() => {
+    screenRef.current = screen;
+  }, [screen]);
+
+  const hostedVideoSrc = screen.videoSrc || screen.preloadVideoSrc;
+  const hostedAudioSrc = screen.audioSrc || screen.preloadAudioSrc;
+  const showHostedVideo = screen.phase === "question" && Boolean(screen.videoSrc);
+  const videoQuestion = Boolean(screen.videoSrc || screen.videoId);
+  const waitingForMedia =
+    screen.phase === "question" &&
+    !screen.questionStartedAt &&
+    Boolean(screen.videoSrc || screen.audioSrc || screen.videoId);
 
   async function enableAudio() {
     try {
@@ -37,6 +55,40 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
     }
   }
 
+  function primeMedia() {
+    void enableAudio();
+    const current = screenRef.current;
+    if (current.phase === "question" && current.questionStartedAt) {
+      return;
+    }
+    const video = videoRef.current;
+    if (video?.getAttribute("src") && video.paused) {
+      video.muted = true;
+      void video
+        .play()
+        .then(() => {
+          if (video.muted) {
+            video.pause();
+            video.currentTime = 0;
+          }
+        })
+        .catch(() => {});
+    }
+    const audio = audioRef.current;
+    if (audio?.getAttribute("src") && audio.paused) {
+      audio.muted = true;
+      void audio
+        .play()
+        .then(() => {
+          if (audio.muted) {
+            audio.pause();
+            audio.currentTime = 0;
+          }
+        })
+        .catch(() => {});
+    }
+  }
+
   const load = useCallback(async () => {
     const response = await fetch(`/api/rooms/${code}/screen`, { headers: roomHeaders(code) });
     const body = (await response.json()) as ScreenState & { error?: string };
@@ -47,17 +99,58 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
     setClock({ server: new Date(body.serverNow).getTime(), client: Date.now() });
     setScreen((current) => {
       const sameQuestion = current.questionIndex === body.questionIndex;
+      const samePhase = current.phase === body.phase;
+      const startedFromLobby = current.phase === "lobby" && body.phase === "question" && body.questionIndex === 0;
+      const startedNext =
+        current.phase === "reveal" && body.phase === "question" && body.questionIndex === current.questionIndex + 1;
+      const keepStartedAt =
+        current.phase === "question" &&
+        body.phase === "question" &&
+        sameQuestion &&
+        Boolean(current.questionStartedAt) &&
+        !body.questionStartedAt;
       return {
         ...body,
+        questionStartedAt: keepStartedAt ? current.questionStartedAt : body.questionStartedAt,
         imageSrcs:
           sameQuestion && current.imageSrcs.length === body.imageSrcs.length && current.imageSrcs.length > 0
             ? current.imageSrcs
             : body.imageSrcs,
-        audioSrc: sameQuestion && current.audioSrc && body.audioSrc ? current.audioSrc : body.audioSrc,
+        audioSrc: keepMediaSrc(current.audioSrc, current.preloadAudioSrc, body.audioSrc, sameQuestion, startedFromLobby || startedNext),
+        videoSrc: keepMediaSrc(current.videoSrc, current.preloadVideoSrc, body.videoSrc, sameQuestion, startedFromLobby || startedNext),
+        preloadAudioSrc:
+          samePhase && sameQuestion && current.preloadAudioSrc && body.preloadAudioSrc
+            ? current.preloadAudioSrc
+            : body.preloadAudioSrc,
+        preloadVideoSrc:
+          samePhase && sameQuestion && current.preloadVideoSrc && body.preloadVideoSrc
+            ? current.preloadVideoSrc
+            : body.preloadVideoSrc,
       };
     });
     setError(null);
   }, [code]);
+
+  const reportMediaReady = useCallback(async () => {
+    const current = screenRef.current;
+    if (current.phase !== "question") {
+      return;
+    }
+    const key = `${current.questionIndex}`;
+    if (readyFor.current === key) {
+      return;
+    }
+    readyFor.current = key;
+    const response = await fetch(`/api/rooms/${code}/media-ready`, {
+      method: "POST",
+      headers: roomHeaders(code),
+    });
+    if (!response.ok) {
+      readyFor.current = null;
+      return;
+    }
+    await load();
+  }, [code, load]);
 
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 200);
@@ -71,6 +164,19 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
       image.src = src;
     }
   }, [screen.imageSrcs]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (video && hostedVideoSrc && video.getAttribute("src") !== hostedVideoSrc) {
+      video.src = hostedVideoSrc;
+      video.load();
+    }
+    const audio = audioRef.current;
+    if (audio && hostedAudioSrc && audio.getAttribute("src") !== hostedAudioSrc) {
+      audio.src = hostedAudioSrc;
+      audio.load();
+    }
+  }, [hostedAudioSrc, hostedVideoSrc]);
 
   useEffect(() => {
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -127,7 +233,136 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
     void fetch(`/api/rooms/${code}/sync`, { method: "POST" }).then(() => load());
   }, [code, load, remaining, screen.phase, screen.questionIndex, screen.questionStartedAt]);
 
+  useEffect(() => {
+    if (screen.phase !== "question" || screen.questionStartedAt) {
+      return;
+    }
+    const id = window.setInterval(() => {
+      void fetch(`/api/rooms/${code}/sync`, { method: "POST" }).then(() => load());
+    }, 500);
+    return () => window.clearInterval(id);
+  }, [code, load, screen.phase, screen.questionStartedAt]);
+
+  useEffect(() => {
+    if (screen.phase !== "question") {
+      videoRef.current?.pause();
+      audioRef.current?.pause();
+      return;
+    }
+    if (screen.videoId) {
+      return;
+    }
+    const needsVideo = Boolean(screen.videoSrc);
+    const needsAudio = Boolean(screen.audioSrc);
+    if (!needsVideo && !needsAudio) {
+      return;
+    }
+    let cancelled = false;
+    async function startPlayback() {
+      try {
+        if (needsVideo) {
+          const video = videoRef.current;
+          if (!video) {
+            throw new Error("video");
+          }
+          await waitForMedia(video);
+          if (cancelled) {
+            return;
+          }
+          video.currentTime = 0;
+          video.muted = false;
+          video.volume = 1;
+          const playing = waitForPlaying(video);
+          await video.play();
+          await playing;
+        }
+        if (needsAudio) {
+          const audio = audioRef.current;
+          if (!audio) {
+            throw new Error("audio");
+          }
+          await waitForMedia(audio);
+          if (cancelled) {
+            return;
+          }
+          audio.currentTime = 0;
+          audio.muted = false;
+          audio.volume = 1;
+          const playing = waitForPlaying(audio);
+          await audio.play();
+          await playing;
+        }
+        if (!cancelled) {
+          setMediaBlocked(false);
+          await reportMediaReady();
+        }
+      } catch {
+        if (!cancelled) {
+          setMediaBlocked(true);
+        }
+      }
+    }
+    void startPlayback();
+    return () => {
+      cancelled = true;
+    };
+  }, [reportMediaReady, screen.audioSrc, screen.phase, screen.questionIndex, screen.videoId, screen.videoSrc]);
+
+  const serverNow = clock.server + (now - clock.client);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !screen.videoSrc || !screen.questionStartedAt || video.paused) {
+      return;
+    }
+    const elapsed = Math.max(0, (serverNow - new Date(screen.questionStartedAt).getTime()) / 1000);
+    if (Number.isFinite(video.duration) && elapsed >= video.duration) {
+      video.pause();
+      return;
+    }
+    if (Math.abs(video.currentTime - elapsed) > 0.8) {
+      const duration = Number.isFinite(video.duration) ? video.duration : elapsed;
+      video.currentTime = Math.min(elapsed, Math.max(duration - 0.05, 0));
+    }
+  }, [screen.questionStartedAt, screen.videoSrc, serverNow]);
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio || !screen.audioSrc || !screen.questionStartedAt || audio.paused) {
+      return;
+    }
+    const durationSeconds = screen.musicDurationSeconds || 1;
+    const elapsed = Math.max(0, (serverNow - new Date(screen.questionStartedAt).getTime()) / 1000);
+    if (elapsed >= durationSeconds) {
+      audio.pause();
+      return;
+    }
+    if (Math.abs(audio.currentTime - elapsed) > 0.8) {
+      audio.currentTime = Math.min(elapsed, Math.max(durationSeconds - 0.05, 0));
+    }
+  }, [screen.audioSrc, screen.musicDurationSeconds, screen.questionStartedAt, serverNow]);
+
+  async function playBlockedMedia() {
+    try {
+      if (screen.videoSrc && videoRef.current) {
+        videoRef.current.muted = false;
+        videoRef.current.volume = 1;
+        await videoRef.current.play();
+      }
+      if (screen.audioSrc && audioRef.current) {
+        audioRef.current.muted = false;
+        audioRef.current.volume = 1;
+        await audioRef.current.play();
+      }
+      setMediaBlocked(false);
+      await reportMediaReady();
+    } catch {
+      setMediaBlocked(true);
+    }
+  }
+
   async function onNext() {
+    primeMedia();
     setError(null);
     const response = await fetch(`/api/rooms/${code}/next`, {
       method: "POST",
@@ -142,6 +377,7 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
   }
 
   async function onStart() {
+    primeMedia();
     setStarting(true);
     setError(null);
     try {
@@ -162,7 +398,6 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
     }
   }
 
-  const serverNow = clock.server + (now - clock.client);
   const showLeaderboard = screen.phase === "reveal" && leaderboardReady(screen.revealStartedAt, serverNow);
   const imageQuestion = screen.imageSrcs.length > 0;
   const musicQuestion = screen.musicQuestion;
@@ -170,7 +405,6 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
     musicQuestion && remaining !== null && screen.stepSeconds
       ? remaining / (screen.stepSeconds * 1000)
       : 0;
-  const videoQuestion = Boolean(screen.videoSrc || screen.videoId);
   const videoProgress =
     videoQuestion && remaining !== null && screen.stepSeconds
       ? remaining / (screen.stepSeconds * 1000)
@@ -190,10 +424,13 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
       : null;
   const stepProgress =
     stepRemaining !== null && screen.stepSeconds ? stepRemaining / (screen.stepSeconds * 1000) : 0;
+  const mediaQuestion = videoQuestion || (musicQuestion && screen.phase === "question");
+  const showMediaBlocked = mediaBlocked && screen.phase === "question" && !screen.questionStartedAt;
 
   return (
     <div
       ref={rootRef}
+      onPointerDown={() => primeMedia()}
       className={`fixed inset-0 z-10 overflow-hidden text-foreground ${
         tvMode
           ? "flex items-center justify-center bg-black"
@@ -207,7 +444,27 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
             : "flex h-full min-h-0 w-full flex-col overflow-hidden"
         }
       >
-      <div className={`flex min-h-0 flex-1 flex-col overflow-hidden ${tvMode ? "px-4 py-3" : "px-6 py-4"}`}>
+      <div
+        className={`relative flex min-h-0 flex-1 flex-col overflow-hidden ${
+          mediaQuestion && screen.phase === "question" && videoQuestion ? "" : tvMode ? "px-4 py-3" : "px-6 py-4"
+        }`}
+      >
+        <video
+          ref={videoRef}
+          className={
+            showHostedVideo
+              ? "hosted-video absolute inset-0 z-0 h-full w-full object-cover"
+              : "pointer-events-none absolute h-px w-px opacity-0"
+          }
+          playsInline
+          preload="auto"
+          controls={false}
+          disablePictureInPicture
+          disableRemotePlayback
+          controlsList="nodownload nofullscreen noremoteplayback"
+          onContextMenu={(event) => event.preventDefault()}
+        />
+        <audio ref={audioRef} preload="auto" playsInline className="hidden" />
         {screen.phase === "lobby" ? (
           <LobbyStage code={code} quizTitle={screen.quizTitle} players={screen.players} tvMode={tvMode} />
         ) : screen.phase === "finished" ? (
@@ -226,28 +483,38 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
             </p>
           </div>
         ) : videoQuestion ? (
-          <div className={`relative min-h-0 flex-1 overflow-hidden bg-black ${tvMode ? "-mx-4 -my-3" : "-mx-6 -my-4"}`}>
-            {screen.videoSrc ? (
-              <HostedVideo
-                src={screen.videoSrc}
-                startedAt={screen.questionStartedAt}
-                nowMs={serverNow}
-                audioReady={audioReady}
-              />
-            ) : (
+          <div className="relative z-10 min-h-0 flex-1 overflow-hidden">
+            {screen.videoId ? (
               <iframe
                 className="absolute inset-0 h-full w-full bg-black"
                 src={`https://www.youtube-nocookie.com/embed/${screen.videoId}?autoplay=1&rel=0&modestbranding=1`}
                 title="Frågevideon"
                 allow="autoplay; encrypted-media; picture-in-picture"
                 referrerPolicy="strict-origin-when-cross-origin"
+                onLoad={() => {
+                  void reportMediaReady();
+                }}
               />
-            )}
+            ) : null}
             <div className="pointer-events-none absolute inset-x-0 top-0 z-10 bg-gradient-to-b from-black/80 via-black/45 to-transparent px-4 pb-12 pt-4">
               <p className={`font-display mx-auto max-w-6xl text-center font-semibold tracking-tight text-foreground drop-shadow ${tvMode ? "text-xl" : "text-3xl sm:text-4xl"}`}>
                 {screen.prompt || "Fråga"}
               </p>
             </div>
+            {waitingForMedia ? (
+              <p className="absolute left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2 rounded-full bg-black/70 px-5 py-2 text-lg font-semibold text-foreground">
+                {showMediaBlocked ? "" : "Startar videon…"}
+              </p>
+            ) : null}
+            {showMediaBlocked && screen.videoSrc ? (
+              <button
+                type="button"
+                onClick={() => void playBlockedMedia()}
+                className="absolute left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2 rounded-full bg-accent px-5 py-2 text-lg font-semibold text-accent-ink sm:px-6 sm:py-3 sm:text-2xl"
+              >
+                Spela videon
+              </button>
+            ) : null}
             {remaining !== null ? (
               <div
                 className={`absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-black/85 via-black/50 to-transparent px-4 pb-4 pt-12 ${tvMode ? "gap-1" : "gap-2"}`}
@@ -275,11 +542,9 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
             <div className="flex min-h-0 w-full flex-1 items-stretch justify-center py-2">
               {musicQuestion && screen.phase === "question" ? (
                 <MusicStage
-                  src={screen.audioSrc}
-                  startedAt={screen.questionStartedAt}
-                  durationSeconds={screen.musicDurationSeconds || 1}
-                  nowMs={serverNow}
-                  audioReady={audioReady}
+                  waiting={waitingForMedia}
+                  blocked={showMediaBlocked}
+                  onPlay={() => void playBlockedMedia()}
                 />
               ) : imageQuestion ? (
                 <ImageStrip
@@ -327,6 +592,8 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
                 accent
                 className={`shrink-0 text-center ${tvMode ? "text-4xl" : "text-6xl sm:text-7xl"}`}
               />
+            ) : musicQuestion && waitingForMedia ? (
+              <p className="shrink-0 text-center text-lg font-semibold text-foreground/80">Startar ljudet…</p>
             ) : null}
           </>
         )}
@@ -408,6 +675,71 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
   );
 }
 
+function keepMediaSrc(
+  currentSrc: string | null,
+  preloadSrc: string | null,
+  nextSrc: string | null,
+  sameQuestion: boolean,
+  reusePreload: boolean,
+) {
+  if (!nextSrc) {
+    return nextSrc;
+  }
+  if (sameQuestion && currentSrc) {
+    return currentSrc;
+  }
+  if (reusePreload && preloadSrc) {
+    return preloadSrc;
+  }
+  return nextSrc;
+}
+
+function waitForPlaying(media: HTMLMediaElement) {
+  if (!media.paused && media.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve, reject) => {
+    const finish = () => {
+      cleanup();
+      resolve();
+    };
+    const fail = () => {
+      cleanup();
+      reject(new Error("media"));
+    };
+    const cleanup = () => {
+      media.removeEventListener("playing", finish);
+      media.removeEventListener("error", fail);
+    };
+    media.addEventListener("playing", finish);
+    media.addEventListener("error", fail);
+  });
+}
+
+function waitForMedia(media: HTMLMediaElement) {
+  if (media.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) {
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve, reject) => {
+    const finish = () => {
+      cleanup();
+      resolve();
+    };
+    const fail = () => {
+      cleanup();
+      reject(new Error("media"));
+    };
+    const cleanup = () => {
+      media.removeEventListener("canplay", finish);
+      media.removeEventListener("loadeddata", finish);
+      media.removeEventListener("error", fail);
+    };
+    media.addEventListener("canplay", finish);
+    media.addEventListener("loadeddata", finish);
+    media.addEventListener("error", fail);
+  });
+}
+
 function LobbyStage({
   code,
   quizTitle,
@@ -452,230 +784,17 @@ function LobbyStage({
   );
 }
 
-function HostedVideo({
-  src,
-  startedAt,
-  nowMs,
-  audioReady,
-}: {
-  src: string;
-  startedAt: string | null;
-  nowMs: number;
-  audioReady: boolean;
-}) {
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const [blocked, setBlocked] = useState(false);
-
-  function seekToClock(video: HTMLVideoElement) {
-    if (!startedAt) {
-      return 0;
-    }
-    const elapsed = Math.max(0, (nowMs - new Date(startedAt).getTime()) / 1000);
-    const duration = Number.isFinite(video.duration) ? video.duration : elapsed;
-    if (Number.isFinite(elapsed)) {
-      video.currentTime = Math.min(elapsed, Math.max(duration - 0.05, 0));
-    }
-    return elapsed;
-  }
-
-  async function playClip() {
-    const video = videoRef.current;
-    if (!video || !src) {
-      return;
-    }
-    seekToClock(video);
-    video.muted = false;
-    video.volume = 1;
-    try {
-      await video.play();
-      setBlocked(false);
-    } catch {
-      setBlocked(true);
-    }
-  }
-
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video || !src) {
-      return;
-    }
-    video.muted = false;
-    video.volume = 1;
-    video.disablePictureInPicture = true;
-    if (startedAt) {
-      const elapsed = Math.max(0, (Date.now() - new Date(startedAt).getTime()) / 1000);
-      if (Number.isFinite(elapsed) && Number.isFinite(video.duration) && video.duration > 0) {
-        video.currentTime = Math.min(elapsed, Math.max(video.duration - 0.05, 0));
-      }
-    }
-    let cancelled = false;
-    void video.play().then(
-      () => {
-        if (!cancelled) {
-          setBlocked(false);
-        }
-      },
-      () => {
-        if (!cancelled) {
-          setBlocked(true);
-        }
-      },
-    );
-    return () => {
-      cancelled = true;
-      video.pause();
-    };
-  }, [audioReady, src, startedAt]);
-
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video || !src || !startedAt || video.paused) {
-      return;
-    }
-    const elapsed = Math.max(0, (nowMs - new Date(startedAt).getTime()) / 1000);
-    if (Number.isFinite(video.duration) && elapsed >= video.duration) {
-      video.pause();
-      return;
-    }
-    if (Math.abs(video.currentTime - elapsed) > 0.8) {
-      const duration = Number.isFinite(video.duration) ? video.duration : elapsed;
-      video.currentTime = Math.min(elapsed, Math.max(duration - 0.05, 0));
-    }
-  }, [nowMs, src, startedAt]);
-
-  return (
-    <div className="absolute inset-0 overflow-hidden bg-black">
-      <video
-        ref={videoRef}
-        key={src}
-        className="hosted-video h-full w-full object-cover"
-        src={src}
-        autoPlay
-        playsInline
-        preload="auto"
-        controls={false}
-        disablePictureInPicture
-        disableRemotePlayback
-        controlsList="nodownload nofullscreen noremoteplayback"
-        onContextMenu={(event) => event.preventDefault()}
-      />
-      {blocked ? (
-        <button
-          type="button"
-          onClick={() => void playClip()}
-          className="absolute left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2 rounded-full bg-accent px-5 py-2 text-lg font-semibold text-accent-ink sm:px-6 sm:py-3 sm:text-2xl"
-        >
-          Spela videon
-        </button>
-      ) : null}
-    </div>
-  );
-}
-
 function MusicStage({
-  src,
-  startedAt,
-  durationSeconds,
-  nowMs,
-  audioReady,
+  waiting,
+  blocked,
+  onPlay,
 }: {
-  src: string | null;
-  startedAt: string | null;
-  durationSeconds: number;
-  nowMs: number;
-  audioReady: boolean;
+  waiting: boolean;
+  blocked: boolean;
+  onPlay: () => void;
 }) {
-  const audioRef = useRef<HTMLAudioElement>(null);
-  const [blocked, setBlocked] = useState(false);
-
-  function seekToClock(audio: HTMLAudioElement) {
-    if (!startedAt) {
-      return;
-    }
-    const elapsed = Math.max(0, (nowMs - new Date(startedAt).getTime()) / 1000);
-    if (Number.isFinite(elapsed)) {
-      audio.currentTime = Math.min(elapsed, Math.max(durationSeconds - 0.05, 0));
-    }
-    return elapsed;
-  }
-
-  async function playClip() {
-    const audio = audioRef.current;
-    if (!audio || !src || !startedAt) {
-      return;
-    }
-    const elapsed = seekToClock(audio) ?? 0;
-    if (elapsed >= durationSeconds) {
-      audio.pause();
-      setBlocked(false);
-      return;
-    }
-    audio.muted = false;
-    audio.volume = 1;
-    try {
-      await audio.play();
-      setBlocked(false);
-    } catch {
-      setBlocked(true);
-    }
-  }
-
-  useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio) {
-      return;
-    }
-    if (!src || !startedAt) {
-      audio.pause();
-      return;
-    }
-    audio.muted = false;
-    audio.volume = 1;
-    const elapsed = Math.max(0, (Date.now() - new Date(startedAt).getTime()) / 1000);
-    if (Number.isFinite(elapsed)) {
-      audio.currentTime = Math.min(elapsed, Math.max(durationSeconds - 0.05, 0));
-    }
-    if (elapsed >= durationSeconds) {
-      audio.pause();
-      return;
-    }
-    let cancelled = false;
-    void audio.play().then(
-      () => {
-        if (!cancelled) {
-          setBlocked(false);
-        }
-      },
-      () => {
-        if (!cancelled) {
-          setBlocked(true);
-        }
-      },
-    );
-    return () => {
-      cancelled = true;
-      audio.pause();
-    };
-  }, [audioReady, durationSeconds, src, startedAt]);
-
-  useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio || !src || !startedAt || audio.paused) {
-      return;
-    }
-    const elapsed = Math.max(0, (nowMs - new Date(startedAt).getTime()) / 1000);
-    if (elapsed >= durationSeconds) {
-      audio.pause();
-      return;
-    }
-    if (Math.abs(audio.currentTime - elapsed) > 0.8) {
-      audio.currentTime = Math.min(elapsed, Math.max(durationSeconds - 0.05, 0));
-    }
-  }, [durationSeconds, nowMs, src, startedAt]);
-
   return (
     <div className="flex h-full min-h-0 w-full flex-col items-center justify-center gap-3 overflow-hidden">
-      {src ? <audio ref={audioRef} src={src} preload="auto" playsInline /> : null}
       <div className="flex min-h-0 w-full flex-1 items-center justify-center">
         <div className="flex aspect-square h-[min(100%,16rem)] w-auto max-h-full max-w-full flex-col items-center justify-center gap-4 rounded-full border border-white/10 bg-card text-ink shadow-[0_18px_50px_#00000040]">
           <MusicIcon />
@@ -690,13 +809,15 @@ function MusicStage({
       {blocked ? (
         <button
           type="button"
-          onClick={() => void playClip()}
+          onClick={onPlay}
           className="shrink-0 rounded-full bg-accent px-5 py-2 text-lg font-semibold text-accent-ink sm:px-6 sm:py-3 sm:text-2xl"
         >
           Spela ljudet
         </button>
       ) : (
-        <p className="shrink-0 text-lg font-semibold text-foreground/80 sm:text-2xl">Lyssna på låten</p>
+        <p className="shrink-0 text-lg font-semibold text-foreground/80 sm:text-2xl">
+          {waiting ? "Startar ljudet…" : "Lyssna på låten"}
+        </p>
       )}
     </div>
   );
@@ -769,4 +890,3 @@ function ImageStrip({
     </div>
   );
 }
-

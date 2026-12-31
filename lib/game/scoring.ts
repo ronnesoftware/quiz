@@ -2,6 +2,7 @@ const pointsByStep = [10, 8, 6, 4, 2] as const;
 
 export const facitHoldMs = 5000;
 export const urgentTimerMs = 5000;
+export const mediaHoldMs = 30000;
 
 export function isTimerUrgent(remainingMs: number | null) {
   return remainingMs !== null && remainingMs > 0 && remainingMs <= urgentTimerMs;
