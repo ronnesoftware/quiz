@@ -22,22 +22,29 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
   const screenRef = useRef(screen);
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
+  const clockRef = useRef(clock);
   const [audioReady, setAudioReady] = useState(false);
   const [starting, setStarting] = useState(false);
   const [mediaBlocked, setMediaBlocked] = useState(false);
+  const [playStartedAt, setPlayStartedAt] = useState<string | null>(null);
   const { tvMode, portrait, rootRef, enterTvMode, exitTvMode } = useTvMode();
 
   useEffect(() => {
     screenRef.current = screen;
   }, [screen]);
 
+  useEffect(() => {
+    clockRef.current = clock;
+  }, [clock]);
+
   const hostedVideoSrc = screen.videoSrc || screen.preloadVideoSrc;
   const hostedAudioSrc = screen.audioSrc || screen.preloadAudioSrc;
   const showHostedVideo = screen.phase === "question" && Boolean(screen.videoSrc);
   const videoQuestion = Boolean(screen.videoSrc || screen.videoId);
+  const clockStartedAt = screen.questionStartedAt ?? playStartedAt;
   const waitingForMedia =
     screen.phase === "question" &&
-    !screen.questionStartedAt &&
+    !clockStartedAt &&
     Boolean(screen.videoSrc || screen.audioSrc || screen.videoId);
 
   async function enableAudio() {
@@ -129,6 +136,9 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
       };
     });
     setError(null);
+    if (body.phase !== "question" || body.questionIndex !== screenRef.current.questionIndex) {
+      setPlayStartedAt(null);
+    }
   }, [code]);
 
   const reportMediaReady = useCallback(async () => {
@@ -141,12 +151,15 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
       return;
     }
     readyFor.current = key;
+    const currentClock = clockRef.current;
+    setPlayStartedAt(new Date(currentClock.server + (Date.now() - currentClock.client)).toISOString());
     const response = await fetch(`/api/rooms/${code}/media-ready`, {
       method: "POST",
       headers: roomHeaders(code),
     });
     if (!response.ok) {
       readyFor.current = null;
+      setPlayStartedAt(null);
       return;
     }
     await load();
@@ -213,13 +226,15 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
   }, [code, load]);
 
   const remaining =
-    screen.phase === "question" && screen.questionStartedAt && screen.stepSeconds
+    screen.phase === "question" && clockStartedAt && screen.stepSeconds
       ? Math.max(
           0,
-          deadlineMs(screen.questionStartedAt, screen.stepSeconds, screen.stepCount || 1) -
+          deadlineMs(clockStartedAt, screen.stepSeconds, screen.stepCount || 1) -
             (clock.server + (now - clock.client)),
         )
-      : null;
+      : screen.phase === "question" && waitingForMedia && screen.stepSeconds
+        ? screen.stepSeconds * (screen.stepCount || 1) * 1000
+        : null;
 
   useEffect(() => {
     if (screen.phase !== "question" || remaining === null || remaining > 0) {
@@ -269,7 +284,9 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
           if (cancelled) {
             return;
           }
-          video.currentTime = 0;
+          if (video.currentTime > 0.25) {
+            video.currentTime = 0;
+          }
           video.muted = false;
           video.volume = 1;
           const playing = waitForPlaying(video);
@@ -285,7 +302,9 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
           if (cancelled) {
             return;
           }
-          audio.currentTime = 0;
+          if (audio.currentTime > 0.25) {
+            audio.currentTime = 0;
+          }
           audio.muted = false;
           audio.volume = 1;
           const playing = waitForPlaying(audio);
@@ -312,35 +331,35 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
 
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !screen.videoSrc || !screen.questionStartedAt || video.paused) {
+    if (!video || !screen.videoSrc || !clockStartedAt || video.paused) {
       return;
     }
-    const elapsed = Math.max(0, (serverNow - new Date(screen.questionStartedAt).getTime()) / 1000);
-    if (Number.isFinite(video.duration) && elapsed >= video.duration) {
+    const elapsed = Math.max(0, (serverNow - new Date(clockStartedAt).getTime()) / 1000);
+    if (Number.isFinite(video.duration) && video.currentTime >= video.duration - 0.05) {
       video.pause();
       return;
     }
-    if (Math.abs(video.currentTime - elapsed) > 0.8) {
+    if (elapsed - video.currentTime > 0.8) {
       const duration = Number.isFinite(video.duration) ? video.duration : elapsed;
       video.currentTime = Math.min(elapsed, Math.max(duration - 0.05, 0));
     }
-  }, [screen.questionStartedAt, screen.videoSrc, serverNow]);
+  }, [clockStartedAt, screen.videoSrc, serverNow]);
 
   useEffect(() => {
     const audio = audioRef.current;
-    if (!audio || !screen.audioSrc || !screen.questionStartedAt || audio.paused) {
+    if (!audio || !screen.audioSrc || !clockStartedAt || audio.paused) {
       return;
     }
     const durationSeconds = screen.musicDurationSeconds || 1;
-    const elapsed = Math.max(0, (serverNow - new Date(screen.questionStartedAt).getTime()) / 1000);
-    if (elapsed >= durationSeconds) {
+    const elapsed = Math.max(0, (serverNow - new Date(clockStartedAt).getTime()) / 1000);
+    if (audio.currentTime >= durationSeconds - 0.05) {
       audio.pause();
       return;
     }
-    if (Math.abs(audio.currentTime - elapsed) > 0.8) {
+    if (elapsed - audio.currentTime > 0.8) {
       audio.currentTime = Math.min(elapsed, Math.max(durationSeconds - 0.05, 0));
     }
-  }, [screen.audioSrc, screen.musicDurationSeconds, screen.questionStartedAt, serverNow]);
+  }, [clockStartedAt, screen.audioSrc, screen.musicDurationSeconds, serverNow]);
 
   async function playBlockedMedia() {
     try {
@@ -425,7 +444,7 @@ export function TvScreen({ code, initial }: { code: string; initial: ScreenState
   const stepProgress =
     stepRemaining !== null && screen.stepSeconds ? stepRemaining / (screen.stepSeconds * 1000) : 0;
   const mediaQuestion = videoQuestion || (musicQuestion && screen.phase === "question");
-  const showMediaBlocked = mediaBlocked && screen.phase === "question" && !screen.questionStartedAt;
+  const showMediaBlocked = mediaBlocked && screen.phase === "question" && !clockStartedAt;
 
   return (
     <div

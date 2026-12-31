@@ -113,7 +113,9 @@ export function PlayerRound({ code, initial }: { code: string; initial: PlayStat
           deadlineMs(state.questionStartedAt, state.stepSeconds, state.stepCount || 1) -
             (clock.server + (now - clock.client)),
         )
-      : null;
+      : state.phase === "question" && !state.questionStartedAt && state.stepSeconds && (state.musicQuestion || state.videoQuestion)
+        ? state.stepSeconds * (state.stepCount || 1) * 1000
+        : null;
 
   useEffect(() => {
     if (state.phase !== "question" || remaining === null || remaining > 0) {
@@ -399,7 +401,7 @@ function MusicTimer({
 }) {
   const progress = remainingMs / (durationSeconds * 1000);
   const elapsedSeconds = startedAt ? Math.max(0, (nowMs - new Date(startedAt).getTime()) / 1000) : 0;
-  const audioPlaying = elapsedSeconds < audioSeconds;
+  const audioPlaying = Boolean(startedAt) && elapsedSeconds < audioSeconds;
   return (
     <div className="flex flex-col gap-2" suppressHydrationWarning>
       <div className="flex items-baseline justify-between gap-3">

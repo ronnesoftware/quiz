@@ -268,6 +268,7 @@ export async function submitAnswer(
     }
   }
 
+  await revealIfAllAnswered(room);
   return { ok: true, accepted: true };
 }
 
@@ -412,10 +413,42 @@ async function syncIfDue(room: RoomRow | null): Promise<RoomRow> {
   if (!question) {
     return room;
   }
+  if (await allPlayersAnswered(room, question.id)) {
+    return revealQuestion(room, questions);
+  }
   if (Date.now() < deadlineMs(room.question_started_at, question.step_seconds, stepCountOf(question))) {
     return room;
   }
+  return revealQuestion(room, questions);
+}
 
+async function revealIfAllAnswered(room: RoomRow): Promise<RoomRow> {
+  if (room.phase !== "question" || !room.question_started_at) {
+    return room;
+  }
+  const questions = await loadQuestions(room.quiz_id);
+  const question = questions[room.question_index];
+  if (!question || !(await allPlayersAnswered(room, question.id))) {
+    return room;
+  }
+  return revealQuestion(room, questions);
+}
+
+async function allPlayersAnswered(room: RoomRow, questionId: string) {
+  const admin = createAdminClient();
+  const [players, answers] = await Promise.all([
+    admin.from("players").select("id", { count: "exact", head: true }).eq("room_id", room.id),
+    admin.from("answers").select("id", { count: "exact", head: true }).eq("room_id", room.id).eq("question_id", questionId),
+  ]);
+  if (players.error || answers.error) {
+    throw players.error ?? answers.error;
+  }
+  const playerCount = players.count ?? 0;
+  const answerCount = answers.count ?? 0;
+  return playerCount > 0 && answerCount >= playerCount;
+}
+
+async function revealQuestion(room: RoomRow, questions: QuestionRow[]): Promise<RoomRow> {
   const admin = createAdminClient();
   const revealStartedAt = new Date().toISOString();
   const updated = await admin
